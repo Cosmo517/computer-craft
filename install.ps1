@@ -40,6 +40,8 @@ $files = @()
 $files += Get-ChildItem -LiteralPath (Join-Path $repo 'src') -Filter '*.lua' -File
 $files += Get-Item -LiteralPath (Join-Path $repo 'docs\NAVHUD.md')
 $files += Get-ChildItem -LiteralPath (Join-Path $repo 'tests') -Filter '*test.lua' -File
+# the entry point last, so a restart during the copy never loads it without its modules
+$files = @($files | Where-Object { $_.Name -ne 'navhud.lua' }) + @($files | Where-Object { $_.Name -eq 'navhud.lua' })
 
 $before = Get-DataHashes
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
