@@ -87,6 +87,13 @@ def setup_scen(name, d):
     if name == "scen12":
         with open(os.path.join(d, "radar.db"), "w") as f:
             f.write(RADAR12)
+    if name == "scen17":  # HUD defaults must match the baseline's HUD exactly
+        put(d, "hud_golden.txt", "hud_golden.txt")
+        with open(os.path.join(d, "radar.db"), "w") as f:
+            f.write('{ zones = {}, trusted = { steve = "Steve" } }')
+    if name == "scen18":  # a corrupt hud.cfg must be tolerated
+        with open(os.path.join(d, "hud.cfg"), "w") as f:
+            f.write("{ elements = { card = {{{ broken")
     if name == "scen16":  # the user's current files, loaded unchanged
         put(d, "graph_current.txt", "nav.db")
         put(d, "radar_current.txt", "radar.db")

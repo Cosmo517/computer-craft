@@ -7,12 +7,12 @@ NavHUD shows a route through your base in AR goggles. You build a graph of waypo
 2. Link your goggles (right-click the controller while holding them) and wear them.
 3. Optional, for the radar: attach an **Advanced Peripherals Player Detector** to the computer. NavHUD also picks it up if you attach it later.
 4. On the computer, from its root folder:
-   - `navtest` and `radartest` check the logic. Each should end with `ALL TESTS PASSED`.
+   - `navtest`, `radartest`, `sitetest`, `hudtest` and `visittest` check the logic. Each should end with `ALL TESTS PASSED`.
    - `navhud` starts the program. It prints the graph size and whether it found the chat box. Press Ctrl+T to stop.
 
 **Auto-start:** `startup.lua` starts NavHUD whenever the computer boots or its chunk reloads. If NavHUD crashes, it prints the error and restarts after 5 s. Ctrl+T stops it for good (also during the 5 s wait) until the next boot. To turn auto-start off, rename or delete `startup.lua`.
 
-Files: `navhud.lua` (the program), `navlib.lua` and `radarlib.lua` (logic), `navtest.lua` and `radartest.lua` (tests), `startup.lua` (auto-start), `nav.db` (the saved graph, rewritten after every change), and `radar.db` (base zones and the trusted list).
+Files: `navhud.lua` (the program), `navlib.lua`, `radarlib.lua`, `sitelib.lua`, `hudcfg.lua` and `visitlib.lua` (logic), `navtest.lua`, `radartest.lua`, `sitetest.lua`, `hudtest.lua` and `visittest.lua` (tests: each should end with `ALL TESTS PASSED`), `startup.lua` (auto-start), `nav.db` (the saved graph, rewritten after every change), `radar.db` (base zones and the trusted list), `hud.cfg` (HUD settings) and `visits.db` (the visit log).
 
 **Backups:** each time NavHUD starts with a good `nav.db`, it copies it to `nav.db.bak1`. The older copies move to `nav.db.bak2` and `nav.db.bak3`. If `nav.db` is ever unreadable, it is moved to `nav.db.bad`, and NavHUD loads the newest readable backup (or starts empty if there is none). If a save fails (for example a full disk), the old `nav.db` stays as it was and NavHUD tries again every 30 s. To go back to a backup by hand: stop NavHUD, then `delete nav.db` and `copy nav.db.bak1 nav.db`.
 
@@ -88,6 +88,17 @@ A **site** is a radar base zone (`!base set <radius> <name>`, see Radar below): 
 - Within 3 blocks: "Arrived at Alex", and navigation stops.
 - If Alex goes offline or into another dimension, NavHUD says so and waits 30 s. If they come back it carries on ("Alex is back"); otherwise it stops.
 - Without a player detector it replies "No player detector found." (`!radar demo` players work without one, for testing alone.)
+
+## HUD settings (`!hud`, trusted only)
+| Command | What it does |
+|---|---|
+| `!hud` | Show the settings. |
+| `!hud <element> on` / `off` | Show or hide an element: `status` (the "NavHUD REC EDIT" line), `card` (navigation card), `radar` (radar panel), `messages` (the reply lines). Hiding the card keeps the route lines; hiding the radar panel keeps ESP. |
+| `!hud move <element> <corner>` | `topleft`, `topright`, `bottomleft`, `bottomright`, or `bottom` (bottom centre, where the messages are by default). Elements in the same corner stack without overlapping (in the order status, card, radar, messages). The bottom positions stay above the hotbar, hearts and food bar. |
+| `!hud color <route\|trusted\|stranger> <colour>` | A colour name (`red`, `dark_red`, `gold`, `aqua`, `light_purple`, ... the Minecraft chat colours, plus `orange`, `pink`, `cyan`, `lime`) or `RRGGBB` hex, or `default`. `route` colours the route lines and the destination pole; `trusted` and `stranger` colour the radar panel names and ESP. |
+| `!hud reset` | Back to the defaults. |
+
+Settings are saved in `hud.cfg` (written safely like the other files). If it is missing or broken, NavHUD uses the defaults (it says so on the computer) and rewrites it at the next `!hud` change. The defaults look exactly like NavHUD before HUD settings existed.
 
 ## Limits (v1)
 - **Everyone sees the same picture.** All goggles linked to this controller show one route: the route of the player who last typed `!nav <place>`. Per-player views need a future mod feature.

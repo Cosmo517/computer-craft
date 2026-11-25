@@ -13,6 +13,7 @@
 local nav = require "navlib"
 local radar = require "radarlib"
 local sites = require "sitelib"
+local hudcfg = require "hudcfg"
 
 ---------------------------------------------------------------------------
 -- Tunables (all distances in blocks, colours 0xAARRGGBB)
@@ -73,7 +74,8 @@ local C = {
   TOAST_CHARS = 60,       -- HUD message max length
   TOAST_BG = 0x90000000,
   TOAST_COLOR = 0xFFFFFFFF,
-  TOAST_BOTTOM = 52,      -- pixels above the screen bottom (clears the hotbar and hearts)
+  TOAST_BOTTOM = 52,      -- pixels above the screen bottom (clears the hotbar and hearts);
+                          -- everything moved to a bottom corner (!hud move) sits this high too
   DB_NAME = "nav.db",
   BACKUPS = 3,            -- nav.db.bak1..bak3, rotated on every start
   UNDO_MAX = 20,          -- undo steps kept (memory only, shared by everyone)
@@ -82,10 +84,9 @@ local C = {
   SAVE_RETRY_SECS = 30,   -- after a failed save, try again this often
   -- radar (player detector)
   RADAR_DB_NAME = "radar.db",
+  HUD_CFG_NAME = "hud.cfg", -- !hud settings
   RADAR_POLL = 1,         -- seconds between detector polls (all online players)
   RADAR_LINES = 6,        -- panel player lines, then "+N more"
-  RADAR_X = 4,            -- panel position (top-left, under the status line)
-  RADAR_Y = 16,
   ZONE_MIN = 5,           -- !base set radius limits
   ZONE_MAX = 500,
   ZONE_HYST = 3,          -- a player must be this far outside a zone to count as having left
@@ -142,6 +143,7 @@ local detector, detectorName = findDetector()
 local progDir = (shell and fs.getDir(shell.getRunningProgram())) or ""
 local DB = fs.combine(progDir, C.DB_NAME)
 local RADAR_DB = fs.combine(progDir, C.RADAR_DB_NAME)
+local HUD_CFG = fs.combine(progDir, C.HUD_CFG_NAME)
 
 ---------------------------------------------------------------------------
 -- State
@@ -173,6 +175,21 @@ local alertVersion = -1      -- radarCache.version the alerts were last computed
 local drawnRadarVersion = -1 -- radarCache.version the panel was last drawn for
 local radarBusy = false      -- the panel lists players / ESP is on: redraw every tick (cues follow your yaw)
 local demo = nil             -- !radar demo: fake players (radarlib.newDemo); never saved
+local hud = hudcfg.new()     -- !hud settings, saved in hud.cfg
+
+-- Colours that !hud color can change (nil setting = the built-in default).
+local function routeRGB() return hud.colors.route or C.ROUTE_RGB end
+local function markerColor() return hud.colors.route and (0xFF000000 + hud.colors.route) or C.MARKER_COLOR end
+local function panelColor(trusted)
+  local c = hud.colors[trusted and "trusted" or "stranger"]
+  if c then return 0xFF000000 + c end
+  return trusted and C.RADAR_TRUSTED or C.RADAR_STRANGER
+end
+local function espColor(trusted)
+  local c = hud.colors[trusted and "trusted" or "stranger"]
+  if c then return 0xFF000000 + c end
+  return trusted and C.ESP_TRUSTED or C.ESP_STRANGER
+end
 
 local function player(u)
   if not players[u] then players[u] = {} end
@@ -233,6 +250,23 @@ local function loadRadar()
   if fs.exists(bad) then fs.delete(bad) end
   fs.move(RADAR_DB, bad)
   return radar.new(), "radar.db was unreadable (" .. tostring(err) .. "), moved to " .. bad
+end
+
+local function saveHud()
+  local ok, err = writeSafe(HUD_CFG, hudcfg.serialize(hud))
+  if not ok then print("WARNING: hud.cfg save failed (" .. tostring(err) .. "); old file kept") end
+end
+
+-- Missing or broken hud.cfg: the default HUD (a broken file is left alone
+-- until the next !hud change rewrites it).
+local function loadHud()
+  if not fs.exists(HUD_CFG) and fs.exists(HUD_CFG .. ".tmp") then fs.move(HUD_CFG .. ".tmp", HUD_CFG) end
+  if not fs.exists(HUD_CFG) then return hudcfg.new(), "default HUD" end
+  local f = fs.open(HUD_CFG, "r")
+  local text = f and f.readAll()
+  if f then f.close() end
+  local cfg, warn = hudcfg.deserialize(text)
+  return cfg, warn or "loaded hud.cfg"
 end
 
 local function readGraph(path)
@@ -605,7 +639,8 @@ end
 -- Commands that need trust (radar commands check inside their handlers).
 -- Returns a phrase for the refusal, or nil if anyone may use it.
 local TRUSTED_CMDS = { ["!wp"] = "edit the graph", ["!dest"] = "edit the graph", ["!link"] = "edit the graph",
-  ["!unlink"] = "edit the graph", ["!undo"] = "undo graph changes", ["!redo"] = "redo graph changes" }
+  ["!unlink"] = "edit the graph", ["!undo"] = "undo graph changes", ["!redo"] = "redo graph changes",
+  ["!hud"] = "change the HUD" }
 local function trustNeeded(cmd, rest)
   if TRUSTED_CMDS[cmd] then return TRUSTED_CMDS[cmd] end
   if cmd == "!nav" or cmd == "!navigate" then
@@ -623,7 +658,8 @@ end
 ---------------------------------------------------------------------------
 -- One chat line (the Chat Box is slow); full help is in NAVHUD.md.
 local HELP = "!nav <place>|player <name>|off|list|status|check|edit [on|off]. Build: !nav record/stop, !wp [remove], " ..
-  "!dest [remove] <name>, !link [#a #b], !unlink, !undo, !redo. Radar: !radar help. All goggles show the last !nav user's route. See NAVHUD.md"
+  "!dest [remove] <name>, !link [#a #b], !unlink, !undo, !redo. Radar: !radar help. HUD: !hud. Visits: !log. " ..
+  "Editing is for trusted players. All goggles show the last !nav user's route. See NAVHUD.md"
 local HELP_TOAST = "!nav <place>|off|list|check|edit, !wp, !dest, !undo - NAVHUD.md"
 
 local function cmdHelp(user)
@@ -1014,11 +1050,27 @@ local function cmdEsp(user, rest)
   reply(user, "ESP " .. (espOn and "on (only near a base zone)." or "off."))
 end
 
+-- !hud: HUD settings (trusted only), saved in hud.cfg.
+local function cmdHud(user, rest)
+  local changed, msg = hudcfg.command(hud, rest)
+  if changed then saveHud(); dirty = true end
+  print(msg)
+  local sub = (rest:match("^(%S+)") or ""):lower()
+  if sub == "" or sub == "list" then
+    local lines = hudcfg.listLines(hud)
+    reply(user, msg, lines[1])
+    for i = 2, #lines do addToast(user, lines[i]) end
+  else
+    reply(user, msg, msg:sub(1, 6) == "Usage:" and "Usage: see the computer / NAVHUD.md" or nil)
+  end
+end
+
 local COMMANDS = {
   ["!base"] = cmdBase,
   ["!trust"] = function(user, rest) cmdTrust(user, rest, false) end,
   ["!untrust"] = function(user, rest) cmdTrust(user, rest, true) end,
   ["!radar"] = cmdRadar,
+  ["!hud"] = cmdHud,
   ["!esp"] = cmdEsp,
   ["!nav"] = cmdNav,
   ["!navigate"] = cmdNav,
@@ -1083,58 +1135,80 @@ local function line3(id, color, ax, ay, az, bx, by, bz)
   mark(id)
 end
 
-local function text2(id, color, x, y, text)
-  ar.drawText2D(id, color, x, y, text, false)
-  mark(id)
-  return id
+-- 2D HUD elements (status, card, radar, messages) are "panels": built during
+-- the frame as boxes (w x h, padding included) of draw ops relative to the
+-- box's top-left, then placed at the end of the frame by hudcfg.layout
+-- (corner from !hud move; panels in one corner stack without overlapping).
+-- With the default settings the result is pixel-identical to the fixed
+-- layout NavHUD had before (checked by tests/sim/scen17.lua).
+local panels = {} -- [element] = { w, h, ops }
+
+local function newPanel(name, w, h)
+  local p = { w = w, h = h, ops = {} }
+  panels[name] = p
+  return p
+end
+local function pText(p, id, color, x, y, text, centered, layer)
+  p.ops[#p.ops + 1] = { "t", id, color, x, y, text, centered or false, layer }
+end
+local function pRect(p, id, color, x1, y1, x2, y2, layer)
+  p.ops[#p.ops + 1] = { "r", id, color, x1, y1, x2, y2, layer }
 end
 
+local function emitPanels()
+  local boxes = {}
+  for name, p in pairs(panels) do if hud.elements[name].on then boxes[name] = p end end
+  local pos = hudcfg.layout(hud, boxes, C.TOAST_BOTTOM - 2)
+  for name, p in pairs(boxes) do
+    local o = pos[name]
+    for _, op in ipairs(p.ops) do
+      local id = op[2]
+      if op[1] == "r" then ar.drawRect2D(id, op[3], o.x + op[4], o.y + op[5], o.x + op[6], o.y + op[7])
+      else ar.drawText2D(id, op[3], o.x + op[4], o.y + op[5], op[6], op[7]) end
+      ar.setAnchor(id, o.ax, o.ay)
+      if op[8] then ar.setLayer(id, op[8]) end
+      mark(id)
+    end
+  end
+end
+
+-- Status line: "NavHUD", then REC / EDIT. Box: 4 px padding left/top, 14 high.
 local function drawStatus()
-  text2("hud.status", C.STATUS_COLOR, 4, 4, "NavHUD")
-  local x = 44
+  local p = newPanel("status", 0, 14)
+  pText(p, "hud.status", C.STATUS_COLOR, 4, 4, "NavHUD")
+  local x, right = 44, 40
   if anyRecording() then
-    text2("hud.rec", C.REC_COLOR, x, 4, "REC")
+    pText(p, "hud.rec", C.REC_COLOR, x, 4, "REC")
+    right = x + 18
     x = x + 24
   end
-  if editMode then text2("hud.edit", C.EDIT_COLOR, x, 4, "EDIT") end
+  if editMode then pText(p, "hud.edit", C.EDIT_COLOR, x, 4, "EDIT"); right = x + 24 end
+  p.w = right + 2
 end
 
--- 2D card in the top-right corner.
+-- Navigation card (top-right by default). Box: 4 px padding around the
+-- background, 2 below it.
 local function drawCard(lines)
   local width = 100
   for _, l in ipairs(lines) do width = math.max(width, #l[1] * 6 + 12) end
-  local right, top = -4, 4
-  local left = right - width
-  ar.drawRect2D("hud.card.bg", C.CARD_BG, left, top, right, top + 6 + #lines * 11)
-  ar.setAnchor("hud.card.bg", 1, 0)
-  ar.setLayer("hud.card.bg", 0)
-  mark("hud.card.bg")
+  local p = newPanel("card", width + 8, 12 + #lines * 11)
+  pRect(p, "hud.card.bg", C.CARD_BG, 4, 4, 4 + width, 10 + #lines * 11, 0)
   for i, l in ipairs(lines) do
-    local id = "hud.card.l" .. i
-    text2(id, l[2], left + 6, top + 4 + (i - 1) * 11, l[1])
-    ar.setAnchor(id, 1, 0)
-    ar.setLayer(id, 1)
+    pText(p, "hud.card.l" .. i, l[2], 10, 8 + (i - 1) * 11, l[1], false, 1)
   end
 end
 
--- HUD messages, bottom-centre, oldest on top.
+-- HUD messages (bottom-centre by default), oldest on top. Box: 2 px padding.
 local function drawToasts()
   local n = #toasts
   if n == 0 then return end
   local width = 60
   for _, t in ipairs(toasts) do width = math.max(width, #t.text * 6 + 12) end
   local half = math.floor(width / 2)
-  local top = -C.TOAST_BOTTOM - n * 11 - 4
-  ar.drawRect2D("hud.msg.bg", C.TOAST_BG, -half, top, half, -C.TOAST_BOTTOM)
-  ar.setAnchor("hud.msg.bg", 0.5, 1)
-  ar.setLayer("hud.msg.bg", 0)
-  mark("hud.msg.bg")
+  local p = newPanel("messages", 2 * half + 4, n * 11 + 8)
+  pRect(p, "hud.msg.bg", C.TOAST_BG, 2, 2, 2 + 2 * half, 6 + n * 11, 0)
   for i, t in ipairs(toasts) do
-    local id = "hud.msg." .. i
-    ar.drawText2D(id, C.TOAST_COLOR, 0, top + 3 + (i - 1) * 11, t.text, true)
-    ar.setAnchor(id, 0.5, 1)
-    ar.setLayer(id, 1)
-    mark(id)
+    pText(p, "hud.msg." .. i, C.TOAST_COLOR, 2 + half, 5 + (i - 1) * 11, t.text, true, 1)
   end
 end
 
@@ -1147,7 +1221,7 @@ local function drawRouteLines(pts, legFrom)
   local segs = nav.trimRoute(pts, C.ROUTE_SHOW, C.ROUTE_STEP, C.ALPHA_NEAR, C.ALPHA_FAR)
   local lift = C.ROUTE_LIFT
   for i, s in ipairs(segs) do
-    local rgb = (legFrom and s[8] >= legFrom - 1e-6) and C.FOLLOW_LEG_RGB or C.ROUTE_RGB
+    local rgb = (legFrom and s[8] >= legFrom - 1e-6) and C.FOLLOW_LEG_RGB or routeRGB()
     line3("nav.seg." .. i, s[7] * 0x1000000 + rgb, s[1], s[2] + lift, s[3], s[4], s[5] + lift, s[6])
   end
 end
@@ -1271,7 +1345,7 @@ local function drawNav(wearers)
         navState.display .. " - " .. metres .. "m", true)
       ar.setBillboard("nav.dest.label", true)
       mark("nav.dest.label")
-      line3("nav.dest.pole", C.MARKER_COLOR, g.x, g.y + C.ROUTE_LIFT, g.z, g.x, g.y + C.MARKER_POLE, g.z)
+      line3("nav.dest.pole", markerColor(), g.x, g.y + C.ROUTE_LIFT, g.z, g.x, g.y + C.MARKER_POLE, g.z)
     end
     drawCard(compassLines(w, navState.display, g.x, g.y, g.z, extra))
     return
@@ -1288,7 +1362,7 @@ local function drawNav(wearers)
       navState.display .. " - " .. metres .. "m", true)
     ar.setBillboard("nav.dest.label", true)
     mark("nav.dest.label")
-    line3("nav.dest.pole", C.MARKER_COLOR, g.x, g.y + lift, g.z, g.x, g.y + C.MARKER_POLE, g.z)
+    line3("nav.dest.pole", markerColor(), g.x, g.y + lift, g.z, g.x, g.y + C.MARKER_POLE, g.z)
   end
 
   -- HUD card
@@ -1455,7 +1529,7 @@ local function drawRadar(wearers)
   local pn = radar.panel(radarDb, v, seen, C.RADAR_LINES)
   local lines = { { (demo and "[DEMO] " or "") .. pn.header, C.RADAR_HEADER } }
   for _, l in ipairs(pn.lines) do
-    lines[#lines + 1] = { l.text, l.untrusted and C.RADAR_STRANGER or C.RADAR_TRUSTED }
+    lines[#lines + 1] = { l.text, panelColor(not l.untrusted) }
   end
   radarBusy = pn.count > 0 or demo ~= nil -- a demo player walks: keep redrawing
 
@@ -1467,7 +1541,7 @@ local function drawRadar(wearers)
     else
       for i, t in ipairs(targets) do
         local p = t.p
-        local color = t.trusted and C.ESP_TRUSTED or C.ESP_STRANGER
+        local color = espColor(t.trusted)
         local dx, dy, dz = p.x - v.x, p.y - v.y, p.z - v.z
         local len = math.max(0.001, math.sqrt(dx * dx + dy * dy + dz * dz))
         local s = math.min(C.ESP_START, len) / len
@@ -1483,16 +1557,14 @@ local function drawRadar(wearers)
     end
   end
 
+  -- panel (top-left under the status line by default). Box: background 2 px
+  -- in from the left, text 4 px in; 2 px below.
   local width = 80
   for _, l in ipairs(lines) do width = math.max(width, #l[1] * 6 + 8) end
-  local x, y = C.RADAR_X, C.RADAR_Y
-  ar.drawRect2D("hud.radar.bg", C.RADAR_BG, x - 2, y - 2, x + width, y + #lines * 10 + 1)
-  ar.setLayer("hud.radar.bg", 0)
-  mark("hud.radar.bg")
+  local p = newPanel("radar", width + 6, #lines * 10 + 5)
+  pRect(p, "hud.radar.bg", C.RADAR_BG, 2, 0, 4 + width, 3 + #lines * 10, 0)
   for i, l in ipairs(lines) do
-    local id = "hud.radar.l" .. i
-    text2(id, l[2], x, y + (i - 1) * 10, l[1])
-    ar.setLayer(id, 1)
+    pText(p, "hud.radar.l" .. i, l[2], 4, 2 + (i - 1) * 10, l[1], false, 1)
   end
 end
 
@@ -1509,11 +1581,13 @@ local function tick()
   local wearers = getWearers()
   if recording then recordTick(wearers) end
   frame = {}
+  panels = {}
   drawStatus()
   if navState then drawNav(wearers) end
   if editMode then drawEdit(wearers) elseif editBuilt or next(editDrawn) then clearEdit() end
   drawRadar(wearers)
   drawToasts() -- last: replies made while drawing this frame (e.g. "Arrived") show at once
+  emitPanels()
   -- remove anything drawn last frame that wasn't drawn this frame
   for id in pairs(drawn) do
     if not frame[id] then safeDelete(id) end
@@ -1656,6 +1730,8 @@ local function main()
   if loadedOk then rotateBackups() end
   local radarMsg
   radarDb, radarMsg = loadRadar()
+  local hudMsg
+  hud, hudMsg = loadHud()
   pcall(ar.setLabel, "NavHUD")
   ar.clear()
   ar.update()
@@ -1668,6 +1744,7 @@ local function main()
     radar.trustedCount(radarDb), detector and ("yes (" .. detectorName .. ")") or "no"))
   local wc = 0
   for _ in pairs(getWearers()) do wc = wc + 1 end
+  print("HUD: " .. hudMsg)
   print("Wearers now: " .. wc .. ". Ctrl+T to stop.")
   parallel.waitForAny(mainLoop, chatLoop, detectorLoop) -- ends when mainLoop sees Ctrl+T
 end

@@ -1,0 +1,70 @@
+== idle
+hud.status text2d FFFFFFFF pos=4,4 text=NavHUD anchor=0,0 layer=0
+== recording
+hud.rec text2d FFFF5555 pos=44,4 text=REC anchor=0,0 layer=0
+hud.status text2d FFFFFFFF pos=4,4 text=NavHUD anchor=0,0 layer=0
+== rec+edit
+hud.edit text2d FFFFFF00 pos=68,4 text=EDIT anchor=0,0 layer=0
+hud.msg.1 text2d FFFFFFFF pos=0,-64 text=Edit view on. anchor=0.5,1 layer=1
+hud.msg.bg rect2d 90000000 pos=-45,-67,45,-52 text=nil anchor=0.5,1 layer=0
+hud.rec text2d FFFF5555 pos=44,4 text=REC anchor=0,0 layer=0
+hud.status text2d FFFFFFFF pos=4,4 text=NavHUD anchor=0,0 layer=0
+== navigating
+hud.card.bg rect2d 90000000 pos=-104,4,-4,43 text=nil anchor=1,0 layer=0
+hud.card.l1 text2d FFFFFF55 pos=-98,8 text=-> Storage anchor=1,0 layer=1
+hud.card.l2 text2d FFFFFFFF pos=-98,19 text=32 m anchor=1,0 layer=1
+hud.card.l3 text2d FF55FF55 pos=-98,30 text=^  ahead anchor=1,0 layer=1
+hud.edit text2d FFFFFF00 pos=44,4 text=EDIT anchor=0,0 layer=0
+hud.msg.1 text2d FFFFFFFF pos=0,-86 text=Recording stopped. Graph has 9 nodes. anchor=0.5,1 layer=1
+hud.msg.2 text2d FFFFFFFF pos=0,-75 text=Destination 'Storage' set at node 9. anchor=0.5,1 layer=1
+hud.msg.3 text2d FFFFFFFF pos=0,-64 text=Navigating to Storage (32 m). !nav off to stop. anchor=0.5,1 layer=1
+hud.msg.bg rect2d 90000000 pos=-147,-89,147,-52 text=nil anchor=0.5,1 layer=0
+hud.status text2d FFFFFFFF pos=4,4 text=NavHUD anchor=0,0 layer=0
+== far from graph
+hud.card.bg rect2d 90000000 pos=-196,4,-4,54 text=nil anchor=1,0 layer=0
+hud.card.l1 text2d FFFFFF55 pos=-190,8 text=-> Storage anchor=1,0 layer=1
+hud.card.l2 text2d FFFFFFFF pos=-190,19 text=34 m anchor=1,0 layer=1
+hud.card.l3 text2d FF55FF55 pos=-190,30 text=>  right anchor=1,0 layer=1
+hud.card.l4 text2d FFFFAA00 pos=-190,41 text=Far from the graph (34 blocks) anchor=1,0 layer=1
+hud.msg.1 text2d FFFFFFFF pos=0,-86 text=Destination 'Storage' set at node 9. anchor=0.5,1 layer=1
+hud.msg.2 text2d FFFFFFFF pos=0,-75 text=Navigating to Storage (32 m). !nav off to stop. anchor=0.5,1 layer=1
+hud.msg.3 text2d FFFFFFFF pos=0,-64 text=Edit view off. anchor=0.5,1 layer=1
+hud.msg.bg rect2d 90000000 pos=-147,-89,147,-52 text=nil anchor=0.5,1 layer=0
+hud.status text2d FFFFFFFF pos=4,4 text=NavHUD anchor=0,0 layer=0
+== toasts expired
+hud.card.bg rect2d 90000000 pos=-196,4,-4,54 text=nil anchor=1,0 layer=0
+hud.card.l1 text2d FFFFFF55 pos=-190,8 text=-> Storage anchor=1,0 layer=1
+hud.card.l2 text2d FFFFFFFF pos=-190,19 text=34 m anchor=1,0 layer=1
+hud.card.l3 text2d FF55FF55 pos=-190,30 text=>  right anchor=1,0 layer=1
+hud.card.l4 text2d FFFFAA00 pos=-190,41 text=Far from the graph (34 blocks) anchor=1,0 layer=1
+hud.status text2d FFFFFFFF pos=4,4 text=NavHUD anchor=0,0 layer=0
+== three toasts
+hud.card.bg rect2d 90000000 pos=-196,4,-4,54 text=nil anchor=1,0 layer=0
+hud.card.l1 text2d FFFFFF55 pos=-190,8 text=-> Storage anchor=1,0 layer=1
+hud.card.l2 text2d FFFFFFFF pos=-190,19 text=34 m anchor=1,0 layer=1
+hud.card.l3 text2d FF55FF55 pos=-190,30 text=>  right anchor=1,0 layer=1
+hud.card.l4 text2d FFFFAA00 pos=-190,41 text=Far from the graph (34 blocks) anchor=1,0 layer=1
+hud.msg.1 text2d FFFFFFFF pos=0,-86 text=!nav <place>|off|list|check|edit, !wp, !dest, !undo - NAV... anchor=0.5,1 layer=1
+hud.msg.2 text2d FFFFFFFF pos=0,-75 text=9 nodes, 8 links, 1 dests. Nav: Steve -> Storage. Edit: o... anchor=0.5,1 layer=1
+hud.msg.3 text2d FFFFFFFF pos=0,-64 text=Destinations: Storage anchor=0.5,1 layer=1
+hud.msg.bg rect2d 90000000 pos=-186,-89,186,-52 text=nil anchor=0.5,1 layer=0
+hud.status text2d FFFFFFFF pos=4,4 text=NavHUD anchor=0,0 layer=0
+== radar demo
+hud.msg.1 text2d FFFFFFFF pos=0,-86 text=Navigation off. anchor=0.5,1 layer=1
+hud.msg.2 text2d FFFFFFFF pos=0,-75 text=Zone 'base' set: radius 60 around you (dimension unknown:... anchor=0.5,1 layer=1
+hud.msg.3 text2d FFFFFFFF pos=0,-64 text=Demo on: watch the radar panel anchor=0.5,1 layer=1
+hud.msg.bg rect2d 90000000 pos=-186,-89,186,-52 text=nil anchor=0.5,1 layer=0
+hud.radar.bg rect2d 90000000 pos=2,14,138,37 text=nil anchor=0,0 layer=0
+hud.radar.l1 text2d FFFFFF55 pos=4,16 text=[DEMO] Base: 1 player anchor=0,0 layer=1
+hud.radar.l2 text2d FFFFFFFF pos=4,26 text=DemoFriend  10m ^ anchor=0,0 layer=1
+hud.status text2d FFFFFFFF pos=4,4 text=NavHUD anchor=0,0 layer=0
+== radar alert
+hud.msg.1 text2d FFFFFFFF pos=0,-64 text=Intruder: DemoStranger entered base anchor=0.5,1 layer=1
+hud.msg.bg rect2d 90000000 pos=-111,-67,111,-52 text=nil anchor=0.5,1 layer=0
+hud.radar.bg rect2d 90000000 pos=2,14,216,47 text=nil anchor=0,0 layer=0
+hud.radar.l1 text2d FFFFFF55 pos=4,16 text=[DEMO] Base: 2 players, 1 stranger anchor=0,0 layer=1
+hud.radar.l2 text2d FFFF5555 pos=4,26 text=DemoStranger  52m ^ anchor=0,0 layer=1
+hud.radar.l3 text2d FFFFFFFF pos=4,36 text=DemoFriend  10m ^ anchor=0,0 layer=1
+hud.status text2d FFFFFFFF pos=4,4 text=NavHUD anchor=0,0 layer=0
+== end
+hud.status text2d FFFFFFFF pos=4,4 text=NavHUD anchor=0,0 layer=0
