@@ -105,7 +105,12 @@ function SCENARIO()
   tick(2)
   check("edit cleared", count("nav.edit") == 0 and el("hud.edit") == nil)
 
-  -- not wearing goggles
+  -- untrusted (Steve became the first trusted player); then trusted but not wearing goggles
+  say("Alex", "!wp")
+  tick(2)
+  check("untrusted !wp refused", chatHas("Alex", "Only trusted players can edit the graph"), lastChat("Alex"))
+  say("Steve", "!trust Alex")
+  tick(2)
   say("Alex", "!wp")
   tick(2)
   check("no goggles reply", chatHas("Alex", "Wear linked goggles first."))

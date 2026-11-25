@@ -37,6 +37,8 @@ Files: `navhud.lua` (the program), `navlib.lua` and `radarlib.lua` (logic), `nav
 | `!redo` | Redo what `!undo` just undid. A new change clears the redo list. |
 | `!nav edit` (or `!nav edit on` / `!nav edit off`) | Toggle edit view: node boxes (yellow, or cyan for destinations), node ids, and all links within 40 blocks. Each time the view is built, the computer prints a line like `edit: 15 nodes in range, 209 elements drawn, viewer at x,y,z`. |
 
+**Who can do what:** anyone can use `!nav <place>`, `!nav off`, `!nav list`, `!nav status`, `!nav help` and `!nav check`. Everything that changes the graph (`!nav record` / `!nav stop`, `!wp`, `!wp remove`, `!dest`, `!dest remove`, `!link`, `!unlink`, `!undo`, `!redo`) and the edit view are for **trusted players** only (the radar's trusted list, see `!trust` below). While nobody is trusted, the first player wearing linked goggles who uses one of these commands becomes trusted. Anyone else gets "Only trusted players can ...". If a player is untrusted while recording, their recording stops (the trail so far is kept).
+
 Reserved words that can't be destination names: record, stop, off, list, help, status, edit, remove, check.
 
 **About undo:**

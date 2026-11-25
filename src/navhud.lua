@@ -497,6 +497,44 @@ local function cmdCheck(user)
 end
 
 ---------------------------------------------------------------------------
+-- Trust: graph editing and settings are for trusted players only (radar.db's
+-- list). While nobody is trusted, the first goggles wearer who uses a
+-- trusted-only command becomes trusted.
+---------------------------------------------------------------------------
+-- Returns true if `user` may go ahead (and trusts them if the list is empty
+-- and they wear linked goggles); otherwise replies with the reason.
+-- what: optional phrase for the refusal ("edit the graph").
+local function admin(user, what)
+  local ok, why = radar.canAdmin(radarDb, user, getWearers()[user:lower()] ~= nil)
+  if ok == "bootstrap" then
+    radar.trust(radarDb, user)
+    saveRadar()
+    reply(user, "You are now the first trusted player.")
+    return true
+  end
+  if not ok then
+    if what and why == "Only trusted players can do that." then why = "Only trusted players can " .. what .. "." end
+    reply(user, why)
+  end
+  return ok == true
+end
+
+-- Commands that need trust (radar commands check inside their handlers).
+-- Returns a phrase for the refusal, or nil if anyone may use it.
+local TRUSTED_CMDS = { ["!wp"] = "edit the graph", ["!dest"] = "edit the graph", ["!link"] = "edit the graph",
+  ["!unlink"] = "edit the graph", ["!undo"] = "undo graph changes", ["!redo"] = "redo graph changes" }
+local function trustNeeded(cmd, rest)
+  if TRUSTED_CMDS[cmd] then return TRUSTED_CMDS[cmd] end
+  if cmd == "!nav" or cmd == "!navigate" then
+    local sub = (rest:match("^(%S+)") or ""):lower()
+    local args = rest:match("^%S+%s+(.+)$")
+    if (sub == "record" or sub == "stop") and not args then return "record trails" end
+    if sub == "edit" and (args == nil or args:lower() == "on" or args:lower() == "off") then return "use the edit view" end
+  end
+  return nil
+end
+
+---------------------------------------------------------------------------
 -- Commands
 ---------------------------------------------------------------------------
 -- One chat line (the Chat Box is slow); full help is in NAVHUD.md.
@@ -538,6 +576,7 @@ local function cmdRecord(user)
   local id = nav.placeNode(graph, w.x, w.y, w.z, prev, C.MERGE_RADIUS)
   player(u).last = id
   player(u).recording = true
+  player(u).name = user
   reply(user, "Recording from node " .. id .. ". A node every " .. C.RECORD_STEP .. " blocks; !nav stop to end.")
 end
 
@@ -732,20 +771,6 @@ local function positionOf(user)
   return nil
 end
 
--- Trusted-only commands. Returns true if `user` may go ahead (and trusts them
--- if the list is empty and they wear linked goggles).
-local function admin(user)
-  local ok, why = radar.canAdmin(radarDb, user, getWearers()[user:lower()] ~= nil)
-  if ok == "bootstrap" then
-    radar.trust(radarDb, user)
-    saveRadar()
-    reply(user, "You are now the first trusted player.")
-    return true
-  end
-  if not ok then reply(user, why) end
-  return ok == true
-end
-
 local function cmdBase(user, rest)
   local sub = (rest:match("^(%S+)") or ""):lower()
   local args = rest:match("^%S+%s+(.+)$")
@@ -902,6 +927,8 @@ local function handleChat(user, message)
   local lrest = rest:lower()
   local isUndo = cmd == "!undo" or cmd == "!redo" or (cmd == "!wp" and lrest == "undo")
   local isStop = (cmd == "!nav" or cmd == "!navigate") and lrest == "stop"
+  local what = trustNeeded(cmd, rest)
+  if what and not admin(user, what) then dirty = true; return end
   local snap = (not isUndo and not isStop) and nav.serialize(graph) or nil
   local versionBefore = graph.version
   local ok, err = pcall(handler, user, rest)
@@ -1128,7 +1155,10 @@ end
 local function recordTick(wearers)
   for u, p in pairs(players) do
     local w = wearers[u]
-    if p.recording and w then
+    if p.recording and not radar.isTrusted(radarDb, u) then
+      p.recording = false -- untrusted while recording: the trail so far stays
+      reply(p.name or u, "Recording stopped: you are no longer trusted.")
+    elseif p.recording and w then
       local last = validLast(u)
       local sx, sy, sz = nav.snap(w.x, w.y, w.z)
       local n = last and graph.nodes[last]
