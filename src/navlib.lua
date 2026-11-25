@@ -15,7 +15,7 @@ local navlib = {}
 -- Words that are commands and therefore can't be destination names.
 -- ("remove" is here because "!dest remove <name>" would make it ambiguous.)
 navlib.RESERVED = { record = true, stop = true, off = true, list = true, help = true,
-  status = true, edit = true, remove = true, check = true }
+  status = true, edit = true, remove = true, check = true, player = true }
 
 navlib.MAX_NAME_LEN = 24
 
@@ -435,7 +435,8 @@ end
 -- Cut the polyline to its first maxLen blocks and split it into pieces no
 -- longer than step, each with an alpha fading linearly from aStart (at the
 -- player) to aEnd (at maxLen). Returns a list of
--- { ax, ay, az, bx, by, bz, alpha } (standing-height y, no lift).
+-- { ax, ay, az, bx, by, bz, alpha, d0 } (standing-height y, no lift; d0 = distance
+-- along the polyline where the piece starts). Pieces never span a polyline vertex.
 function navlib.trimRoute(pts, maxLen, step, aStart, aEnd)
   local segs, travelled = {}, 0
   for i = 2, #pts do
@@ -453,12 +454,89 @@ function navlib.trimRoute(pts, maxLen, step, aStart, aEnd)
         segs[#segs + 1] = {
           a.x + (b.x - a.x) * t0, a.y + (b.y - a.y) * t0, a.z + (b.z - a.z) * t0,
           a.x + (b.x - a.x) * t1, a.y + (b.y - a.y) * t1, a.z + (b.z - a.z) * t1,
-          alpha }
+          alpha, d0 }
       end
       travelled = travelled + useLen
     end
   end
   return segs
+end
+
+---------------------------------------------------------------------------
+-- Routing to a point that is not a node (a player)
+---------------------------------------------------------------------------
+
+-- Ids of every node connected to any key of `starts` (a set or map of ids).
+function navlib.reachableFrom(g, starts)
+  local seen, stack = {}, {}
+  for id in pairs(starts) do
+    if g.nodes[id] and not seen[id] then seen[id] = true; stack[#stack + 1] = id end
+  end
+  while #stack > 0 do
+    local u = table.remove(stack)
+    for v in pairs(g.nodes[u].nbr) do
+      if g.nodes[v] and not seen[v] then seen[v] = true; stack[#stack + 1] = v end
+    end
+  end
+  return seen
+end
+
+-- Plan from the player (px, py, pz) to a target point (tx, ty, tz): over the
+-- graph to the node nearest the target among the nodes the player can reach,
+-- then a straight final leg to the target.
+-- opts: as planRoute, plus targetRange (the chosen node must be this close to
+-- the target, default 15).
+-- Returns { pts, legFrom, remaining, start, goal, nearestDist }  (legFrom =
+-- distance along pts where the final leg starts)  or  nil, reason:
+--   "empty" (no graph) / "far" (target far from every reachable node).
+function navlib.planToPoint(g, px, py, pz, tx, ty, tz, opts)
+  opts = opts or {}
+  local approach, nearestId, nearestDist = navlib.startCandidates(g, px, py, pz,
+    opts.window or 10, opts.maxCand or 8, opts.edgeWidth or 3)
+  if not nearestId then return nil, "empty" end
+  local straight = navlib.dist(px, py, pz, tx, ty, tz)
+  if straight <= nearestDist then
+    -- the target is closer than the graph: walk straight at it
+    local pts = { { x = px, y = navlib.snapY(py), z = pz }, { x = tx, y = navlib.snapY(ty), z = tz } }
+    return { pts = pts, legFrom = 0, remaining = navlib.polylineLength(pts), nearestDist = nearestDist }
+  end
+  local reach = navlib.reachableFrom(g, approach)
+  local goal, gd = nil, math.huge
+  for id in pairs(reach) do
+    local n = g.nodes[id]
+    local d = navlib.dist(tx, ty, tz, n.x, n.y, n.z)
+    if d < gd then goal, gd = id, d end
+  end
+  if not goal or gd > (opts.targetRange or 15) then return nil, "far" end
+  local plan = navlib.planRoute(g, px, py, pz, goal, opts)
+  if not plan then return nil, "far" end
+  local target = { x = tx, y = navlib.snapY(ty), z = tz }
+  local pts
+  if #plan.path == 1 then
+    -- next to the only node on the way: walk straight at the target
+    pts = { { x = px, y = navlib.snapY(py), z = pz } }
+  else
+    pts = navlib.routePolyline(g, plan.path, px, py, pz, opts.skipWidth)
+  end
+  local legFrom = navlib.polylineLength(pts)
+  pts[#pts + 1] = target
+  return { pts = pts, legFrom = legFrom, remaining = navlib.polylineLength(pts), start = plan.start,
+    goal = goal, nearestDist = plan.nearestDist }
+end
+
+-- Exact (case-insensitive) or unique-prefix match of `query` against a list of
+-- names. Returns name  or  nil, "none" / "ambiguous", matches.
+function navlib.matchName(names, query)
+  local key = navlib.nameKey(query)
+  if key == "" then return nil, "none", {} end
+  local hits = {}
+  for _, n in ipairs(names) do
+    if n:lower() == key then return n end
+    if n:lower():sub(1, #key) == key then hits[#hits + 1] = n end
+  end
+  if #hits == 1 then return hits[1] end
+  table.sort(hits, function(a, b) return a:lower() < b:lower() end)
+  return nil, #hits == 0 and "none" or "ambiguous", hits
 end
 
 ---------------------------------------------------------------------------

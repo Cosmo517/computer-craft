@@ -430,6 +430,53 @@ do
   check("cue standing on target", nav.dirCue(123, 5, 5, 5, 5) == "^")
 end
 
+---------------------------------------------------------------------------
+-- Routing to a point (!nav player), name matching
+---------------------------------------------------------------------------
+do
+  -- corridor 1-2-3 along +x (0..20), separate island 4 at x=100
+  local g = nav.new()
+  local a = nav.addNode(g, 0.5, 64, 0.5, 0.1)
+  local b = nav.placeNode(g, 10.5, 64, 0.5, a, 0.1)
+  local c = nav.placeNode(g, 20.5, 64, 0.5, b, 0.1)
+  local d = nav.addNode(g, 100.5, 64, 0.5, 0.1)
+  local reach = nav.reachableFrom(g, { [a] = true })
+  check("reachableFrom: own piece only", reach[a] and reach[b] and reach[c] and not reach[d])
+  -- target 5 blocks past the corridor end, player at the start
+  local p = nav.planToPoint(g, 0.5, 64, 0.5, 25.5, 64, 0.5, { targetRange = 15 })
+  check("planToPoint: routes to the node nearest the target", p and p.goal == c, p and p.goal)
+  check("planToPoint: final leg starts at that node", p and near(p.legFrom, 20), p and p.legFrom)
+  check("planToPoint: ends at the target", p and p.pts[#p.pts].x == 25.5 and near(p.remaining, 25), p and p.remaining)
+  -- target beside the island: nearest node overall is 4, but it can't be reached -> far
+  local p2, why2 = nav.planToPoint(g, 0.5, 64, 0.5, 101.5, 64, 0.5, { targetRange = 15 })
+  check("planToPoint: target only near an unreachable piece -> far", p2 == nil and why2 == "far", why2)
+  -- target far from everything
+  local _, why3 = nav.planToPoint(g, 0.5, 64, 0.5, 20.5, 64, 60.5, { targetRange = 15 })
+  check("planToPoint: target far from the graph -> far", why3 == "far", why3)
+  -- target closer than the graph: straight line
+  local p4 = nav.planToPoint(g, 50.5, 64, 30.5, 52.5, 64, 30.5, { targetRange = 15 })
+  check("planToPoint: target nearer than the graph -> straight", p4 and #p4.pts == 2 and p4.legFrom == 0)
+  -- at the start node: straight at the target (no node detour)
+  local p5 = nav.planToPoint(g, 20.5, 64, 0.5, 20.5, 64, 9.5, { targetRange = 15 })
+  check("planToPoint: one-node path walks straight", p5 and #p5.pts == 2, p5 and #p5.pts)
+  local _, why6 = nav.planToPoint(nav.new(), 0, 64, 0, 5, 64, 5)
+  check("planToPoint: empty graph", why6 == "empty", why6)
+  -- trimRoute marks where each piece starts
+  local segs = nav.trimRoute(p.pts, 30, 2, 255, 64)
+  local legPieces = 0
+  for _, sg in ipairs(segs) do if sg[8] >= p.legFrom - 1e-6 then legPieces = legPieces + 1 end end
+  check("trimRoute: d0 per piece, final leg pieces found", legPieces == 3 and segs[1][8] == 0, legPieces)
+
+  local names = { "Alex", "Alexander", "Bob", "bobby2" }
+  check("matchName: exact wins over prefix", nav.matchName(names, "alex") == "Alex")
+  check("matchName: unique prefix", nav.matchName(names, "alexa") == "Alexander")
+  local n, why, hits = nav.matchName(names, "bo")
+  check("matchName: ambiguous with matches", n == nil and why == "ambiguous" and #hits == 2, why)
+  check("matchName: exact despite a longer name", nav.matchName(names, "BOB") == "Bob")
+  check("matchName: none", select(2, nav.matchName(names, "zed")) == "none")
+  check("player is a reserved name", not nav.validName("Player"))
+end
+
 print(("%d passed, %d failed"):format(pass, fail))
 if fail == 0 then print("ALL TESTS PASSED") else print("SOME TESTS FAILED") end
 return fail == 0

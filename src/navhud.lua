@@ -42,6 +42,10 @@ local C = {
   MARKER_POLE = 4,        -- destination pole height
   MARKER_COLOR = 0xFF00FF00,
   MARKER_TEXT_COLOR = 0xFFFFFFFF,
+  FOLLOW_LEG_RGB = 0x55FFFF, -- !nav player: colour of the final straight leg to the player
+  FOLLOW_NODE_RANGE = 15, -- !nav player: route only if a reachable node is this close to them
+  FOLLOW_WAIT = 30,       -- !nav player: seconds to wait for a player who went offline / changed dimension
+  FOLLOW_LABEL_UP = 2.5,  -- !nav player: name tag height above their feet
   EDIT_RANGE = 40,        -- edit view shows nodes this close to the viewer
   EDIT_MAX = 300,         -- max elements drawn by the edit view
   EDIT_BOX = 0.4,         -- node box size in edit view
@@ -387,6 +391,29 @@ local function wearerOf(user)
   return w
 end
 
+-- What the radar sees: detector players plus demo players (a real player
+-- with a demo name wins).
+local function radarPlayers()
+  if not demo then return radarCache.players end
+  return radar.mergeDemo(radarCache.players, radar.demoPlayers(demo, os.clock()))
+end
+
+-- A player the radar sees (detector or demo), by lower-case name.
+local function seenPlayer(key)
+  for _, p in ipairs(radarPlayers()) do
+    if p.name:lower() == key then return p end
+  end
+  return nil
+end
+
+-- Dimension of a player as the detector reports it (nil = unknown).
+local function dimOf(user)
+  local p = radarCache.byName[user:lower()]
+  return p and p.dim
+end
+
+local function dimName(d) return (tostring(d):gsub("^the_", "")) end
+
 ---------------------------------------------------------------------------
 -- Graph helpers that need player state
 ---------------------------------------------------------------------------
@@ -530,6 +557,7 @@ local function trustNeeded(cmd, rest)
     local args = rest:match("^%S+%s+(.+)$")
     if (sub == "record" or sub == "stop") and not args then return "record trails" end
     if sub == "edit" and (args == nil or args:lower() == "on" or args:lower() == "off") then return "use the edit view" end
+    if sub == "player" then return "navigate to players" end
   end
   return nil
 end
@@ -538,7 +566,7 @@ end
 -- Commands
 ---------------------------------------------------------------------------
 -- One chat line (the Chat Box is slow); full help is in NAVHUD.md.
-local HELP = "!nav <place>|off|list|status|check|edit [on|off]. Build: !nav record/stop, !wp [remove], " ..
+local HELP = "!nav <place>|player <name>|off|list|status|check|edit [on|off]. Build: !nav record/stop, !wp [remove], " ..
   "!dest [remove] <name>, !link [#a #b], !unlink, !undo, !redo. Radar: !radar help. All goggles show the last !nav user's route. See NAVHUD.md"
 local HELP_TOAST = "!nav <place>|off|list|check|edit, !wp, !dest, !undo - NAVHUD.md"
 
@@ -628,6 +656,36 @@ local function cmdGo(user, dest)
   reply(user, ("Navigating to %s (%d m). !nav off to stop."):format(info, math.floor(route.remaining + 0.5)))
 end
 
+-- !nav player <name>: follow a player the radar sees (detector or demo).
+local function cmdFollow(user, query)
+  if not query then reply(user, "Usage: !nav player <name>"); return end
+  if not detector and not demo then reply(user, "No player detector found."); return end
+  local names = {}
+  for _, p in ipairs(radarPlayers()) do names[#names + 1] = p.name end
+  local name, why, hits = nav.matchName(names, query)
+  if not name then
+    if why == "ambiguous" then
+      reply(user, "'" .. query .. "' matches several players: " .. table.concat(hits, ", "))
+    else
+      reply(user, "No online player called '" .. query .. "'.")
+    end
+    return
+  end
+  if name:lower() == user:lower() then reply(user, "That's you."); return end
+  local w = wearerOf(user)
+  if not w then return end
+  local t = seenPlayer(name:lower())
+  local myDim = dimOf(user)
+  if t.dim and myDim and t.dim ~= myDim then
+    reply(user, name .. " is in another dimension (" .. dimName(t.dim) .. ").")
+    return
+  end
+  if nav.dist(w.x, w.y, w.z, t.x, t.y, t.z) <= C.ARRIVE_DIST then reply(user, "You are already at " .. name .. "."); return end
+  navState = { kind = "player", user = user:lower(), name = user, target = name:lower(), display = name }
+  reply(user, ("Navigating to %s (%d m away). !nav off to stop."):format(name,
+    math.floor(nav.dist(w.x, w.y, w.z, t.x, t.y, t.z) + 0.5)))
+end
+
 local function cmdNav(user, rest)
   local sub = (rest:match("^(%S+)") or ""):lower()
   local args = rest:match("^%S+%s+(.+)$")
@@ -635,6 +693,7 @@ local function cmdNav(user, rest)
   if sub == "edit" and (args == nil or args:lower() == "on" or args:lower() == "off") then
     return cmdEdit(user, args and args:lower())
   end
+  if sub == "player" then return cmdFollow(user, args) end
   if args == nil then -- single-word subcommands
     if sub == "off" then
       if navState then navState = nil; reply(user, "Navigation off.")
@@ -1015,9 +1074,99 @@ end
 local CUE_WORDS = { ["^"] = "ahead", ["<"] = "left", [">"] = "right",
   ["<<"] = "hard left", [">>"] = "hard right", ["v"] = "behind" }
 
+-- Route lines, faded with distance. Pieces from legFrom on (the straight
+-- final leg to a player) get FOLLOW_LEG_RGB.
+local function drawRouteLines(pts, legFrom)
+  local segs = nav.trimRoute(pts, C.ROUTE_SHOW, C.ROUTE_STEP, C.ALPHA_NEAR, C.ALPHA_FAR)
+  local lift = C.ROUTE_LIFT
+  for i, s in ipairs(segs) do
+    local rgb = (legFrom and s[8] >= legFrom - 1e-6) and C.FOLLOW_LEG_RGB or C.ROUTE_RGB
+    line3("nav.seg." .. i, s[7] * 0x1000000 + rgb, s[1], s[2] + lift, s[3], s[4], s[5] + lift, s[6])
+  end
+end
+
+local function cueLine(w, tx, tz)
+  local cue = nav.dirCue(w.yaw or 0, w.x, w.z, tx, tz)
+  return { cue .. "  " .. CUE_WORDS[cue], C.CARD_CUE }
+end
+
+-- Card when there is no graph route: straight-line distance and direction.
+local function compassLines(w, title, tx, ty, tz, extra)
+  local lines = { { "-> " .. title, C.CARD_TITLE } }
+  for _, l in ipairs(extra or {}) do lines[#lines + 1] = l end
+  lines[#lines + 1] = { math.floor(nav.dist(w.x, w.y, w.z, tx, ty, tz) + 0.5) .. " m straight", C.CARD_TEXT }
+  lines[#lines + 1] = cueLine(w, tx, tz)
+  lines[#lines + 1] = { "No graph route", C.CARD_WARN }
+  return lines
+end
+
+-- Name tag above a followed player.
+local function drawTag(w, t, metres)
+  if nav.dist(w.x, w.y, w.z, t.x, t.y, t.z) > C.DRAW_RANGE then return end
+  ar.drawText3D("nav.dest.label", C.MARKER_TEXT_COLOR, t.x, t.y + C.FOLLOW_LABEL_UP, t.z, 0, 0, 1,
+    navState.display .. " - " .. metres .. "m", true)
+  ar.setBillboard("nav.dest.label", true)
+  mark("nav.dest.label")
+end
+
+-- The followed player is offline or in another dimension: wait, then give up.
+local function followLost(why)
+  local now = os.clock()
+  if not navState.lostSince then
+    navState.lostSince = now
+    reply(navState.name, ("%s %s. Waiting %d s."):format(navState.display, why, C.FOLLOW_WAIT))
+  elseif now - navState.lostSince > C.FOLLOW_WAIT then
+    reply(navState.name, ("Stopped navigating to %s (%s)."):format(navState.display, why))
+    navState = nil
+    return
+  end
+  drawCard({ { "-> " .. navState.display, C.CARD_TITLE }, { why, C.CARD_WARN },
+    { ("waiting %d s"):format(math.max(0, math.ceil(C.FOLLOW_WAIT - (now - navState.lostSince)))), C.CARD_TEXT } })
+end
+
+-- !nav player: route over the graph to the node nearest the target, then a
+-- straight leg; compass if no reachable node is near them.
+local function drawFollow(w)
+  local t = seenPlayer(navState.target)
+  if not t then return followLost("went offline") end
+  local myDim = dimOf(navState.user)
+  if t.dim and myDim and t.dim ~= myDim then return followLost("is in " .. dimName(t.dim)) end
+  if navState.lostSince then
+    navState.lostSince = nil
+    reply(navState.name, navState.display .. " is back.")
+  end
+  local straight = nav.dist(w.x, w.y, w.z, t.x, t.y, t.z)
+  if straight <= C.ARRIVE_DIST then
+    reply(navState.name, "Arrived at " .. navState.display .. ".")
+    navState = nil
+    return
+  end
+  local plan = nav.planToPoint(graph, w.x, w.y, w.z, t.x, t.y, t.z, {
+    window = C.START_WINDOW, maxCand = C.START_MAX_CAND, edgeWidth = C.START_EDGE_WIDTH,
+    hysteresis = C.START_HYSTERESIS, prevStart = navState.start, skipWidth = C.SKIP_WIDTH,
+    targetRange = C.FOLLOW_NODE_RANGE })
+  if not plan then
+    navState.start = nil
+    drawTag(w, t, math.floor(straight + 0.5))
+    drawCard(compassLines(w, navState.display, t.x, t.y, t.z))
+    return
+  end
+  navState.start = plan.start
+  drawRouteLines(plan.pts, plan.legFrom)
+  local metres = math.floor(plan.remaining + 0.5)
+  drawTag(w, t, metres)
+  local tx, _, tz = nav.pointAlong(plan.pts, C.LOOKAHEAD)
+  local lines = { { "-> " .. navState.display, C.CARD_TITLE }, { metres .. " m", C.CARD_TEXT }, cueLine(w, tx, tz) }
+  if plan.nearestDist > C.FAR_WARN and plan.legFrom > 0 then
+    lines[#lines + 1] = { ("Far from the graph (%d blocks)"):format(math.floor(plan.nearestDist + 0.5)), C.CARD_WARN }
+  end
+  drawCard(lines)
+end
+
 local function drawNav(wearers)
   local w = wearers[navState.user]
   if not w then return end -- navigator offline: keep the state, draw nothing
+  if navState.kind == "player" then return drawFollow(w) end
   local route, why = computeRoute(w, navState.destKey, navState.start)
   if not route then
     reply(navState.name, routeFailText(why, navState.display))
@@ -1032,13 +1181,8 @@ local function drawNav(wearers)
     return
   end
 
-  -- route polyline (world-anchored, faded)
-  local segs = nav.trimRoute(route.pts, C.ROUTE_SHOW, C.ROUTE_STEP, C.ALPHA_NEAR, C.ALPHA_FAR)
+  drawRouteLines(route.pts) -- world-anchored, faded
   local lift = C.ROUTE_LIFT
-  for i, s in ipairs(segs) do
-    line3("nav.seg." .. i, s[7] * 0x1000000 + C.ROUTE_RGB,
-      s[1], s[2] + lift, s[3], s[4], s[5] + lift, s[6])
-  end
 
   local metres = math.floor(route.remaining + 0.5)
   -- destination marker, only when the renderer can show it
@@ -1187,12 +1331,6 @@ local function radarViewer(wearers)
   return { name = w.name, x = w.x, y = w.y, z = w.z, yaw = w.yaw or 0, dim = p and p.dim }
 end
 
--- What the radar sees: detector players plus demo players (a real player
--- with a demo name wins).
-local function radarPlayers()
-  if not demo then return radarCache.players end
-  return radar.mergeDemo(radarCache.players, radar.demoPlayers(demo, os.clock()))
-end
 
 -- New detector snapshot (or a demo running) -> intruder alerts (to the viewer:
 -- HUD + best-effort chat).

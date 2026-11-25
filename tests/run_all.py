@@ -79,7 +79,7 @@ def setup_scen(name, d):
         for f in os.listdir(d):
             if f.startswith("radar.db"):
                 os.remove(os.path.join(d, f))
-    if name in ("scen5", "scen8", "scen10", "scen11", "scen12", "scen13", "scen14", "scen16"):
+    if name in ("scen5", "scen8", "scen10", "scen11", "scen12", "scen13"):
         put(d, "graph_orig.txt", "nav.db")
     if name == "scen10":
         with open(os.path.join(d, "nav.db.bak1"), "w") as f:

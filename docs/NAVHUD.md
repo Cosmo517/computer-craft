@@ -20,6 +20,7 @@ Files: `navhud.lua` (the program), `navlib.lua` and `radarlib.lua` (logic), `nav
 | Command | What it does |
 |---|---|
 | `!nav <place>` (or `!navigate <place>`) | Navigate there. Names are case-insensitive, and an unambiguous start works (`!nav stor`). |
+| `!nav player <name>` | Navigate to a player (trusted only; needs the player detector, or `!radar demo` for its fake players). Case-insensitive, an unambiguous start works. See "Navigating to a player" below. |
 | `!nav off` | Stop navigating. |
 | `!nav list` | List destinations. |
 | `!nav status` | Graph size, who is navigating or recording, and your last node. |
@@ -39,7 +40,7 @@ Files: `navhud.lua` (the program), `navlib.lua` and `radarlib.lua` (logic), `nav
 
 **Who can do what:** anyone can use `!nav <place>`, `!nav off`, `!nav list`, `!nav status`, `!nav help` and `!nav check`. Everything that changes the graph (`!nav record` / `!nav stop`, `!wp`, `!wp remove`, `!dest`, `!dest remove`, `!link`, `!unlink`, `!undo`, `!redo`) and the edit view are for **trusted players** only (the radar's trusted list, see `!trust` below). While nobody is trusted, the first player wearing linked goggles who uses one of these commands becomes trusted. Anyone else gets "Only trusted players can ...". If a player is untrusted while recording, their recording stops (the trail so far is kept).
 
-Reserved words that can't be destination names: record, stop, off, list, help, status, edit, remove, check.
+Reserved words that can't be destination names: record, stop, off, list, help, status, edit, remove, check, player.
 
 **About undo:**
 - The last 20 changes can be undone. They are shared by everyone, so `!undo` undoes the most recent change, whoever made it, and the reply says whose change it was.
@@ -70,6 +71,15 @@ Tips:
 - When the destination is within 100 blocks, a green pole and a label ("Storage - 34m") mark it.
 - Within 3 blocks of the destination you get "Arrived" in chat, and the route disappears.
 - If the graph has no path, NavHUD says so in chat and stops.
+
+## Navigating to a player
+`!nav player Alex` follows Alex using the player detector (updated about once a second).
+- The green route goes over the graph to the node nearest Alex that you can reach, then a straight **aqua** line goes from that node to Alex. A name tag "Alex - 23m" floats above them (within 100 blocks). It updates as they move.
+- If Alex is closer to you than the graph is, the line goes straight at them.
+- If no node you can reach is within 15 blocks of Alex (they are off the graph, or in a part of it you can't get to from where you are), there are no lines: the card shows the straight-line distance, a direction arrow and "No graph route". The route comes back by itself when there is one.
+- Within 3 blocks: "Arrived at Alex", and navigation stops.
+- If Alex goes offline or into another dimension, NavHUD says so and waits 30 s. If they come back it carries on ("Alex is back"); otherwise it stops.
+- Without a player detector it replies "No player detector found." (`!radar demo` players work without one, for testing alone.)
 
 ## Limits (v1)
 - **Everyone sees the same picture.** All goggles linked to this controller show one route: the route of the player who last typed `!nav <place>`. Per-player views need a future mod feature.
