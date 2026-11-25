@@ -1,0 +1,11 @@
+.venv/
+__pycache__/
+*.db
+*.db.*
+hud.cfg
+hud.cfg.*
+*.log
+logs/
+tmp/
+temp/
+install-backups/

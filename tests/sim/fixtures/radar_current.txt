@@ -1,0 +1,15 @@
+{
+  zones = {
+    {
+      y = 64,
+      x = 208.14751578979929,
+      name = "base",
+      z = -108.67962660798564,
+      dim = "overworld",
+      r = 50,
+    },
+  },
+  trusted = {
+    gammerpro2000 = "GammerPro2000",
+  },
+}
