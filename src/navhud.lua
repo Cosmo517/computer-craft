@@ -15,6 +15,7 @@ local radar = require "radarlib"
 local sites = require "sitelib"
 local hudcfg = require "hudcfg"
 local visits = require "visitlib"
+local store = require "navstore"
 
 ---------------------------------------------------------------------------
 -- Tunables (all distances in blocks, colours 0xAARRGGBB)
@@ -211,27 +212,11 @@ end
 ---------------------------------------------------------------------------
 -- Save / load
 ---------------------------------------------------------------------------
--- Write text to a temp file, then swap it in. If writing fails (e.g. the disk
--- is full) the old file is left untouched. Returns true or false + error.
-local function writeSafe(path, text)
-  local tmp = path .. ".tmp"
-  local ok, err = pcall(function()
-    local f = fs.open(tmp, "w")
-    if not f then error("could not open " .. tmp, 0) end
-    local wok, werr = pcall(f.write, text)
-    f.close()
-    if not wok then error(werr, 0) end
-  end)
-  if not ok then pcall(fs.delete, tmp); return false, err end
-  if fs.exists(path) then fs.delete(path) end
-  fs.move(tmp, path)
-  return true
-end
-
+-- (file handling itself is in navstore.lua)
 local saveFailedAt = nil
 local function saveGraph()
   savedVersion = graph.version
-  local ok, err = writeSafe(DB, nav.serialize(graph))
+  local ok, err = store.writeSafe(DB, nav.serialize(graph))
   if not ok then
     saveFailedAt = os.clock()
     print("WARNING: save failed (" .. tostring(err) .. "); nav.db unchanged, will retry")
@@ -240,107 +225,17 @@ local function saveGraph()
   saveFailedAt = nil
 end
 
-local function saveRadar()
-  local ok, err = writeSafe(RADAR_DB, radar.serialize(radarDb))
-  if not ok then print("WARNING: radar.db save failed (" .. tostring(err) .. "); old file kept") end
-end
-
-local function loadRadar()
-  if not fs.exists(RADAR_DB) and fs.exists(RADAR_DB .. ".tmp") then fs.move(RADAR_DB .. ".tmp", RADAR_DB) end
-  if not fs.exists(RADAR_DB) then return radar.new(), "no radar.db yet" end
-  local f = fs.open(RADAR_DB, "r")
-  local text = f and f.readAll()
-  if f then f.close() end
-  local db, err = radar.deserialize(text)
-  if db then return db, "loaded radar.db" end
-  local bad = RADAR_DB .. ".bad"
-  if fs.exists(bad) then fs.delete(bad) end
-  fs.move(RADAR_DB, bad)
-  return radar.new(), "radar.db was unreadable (" .. tostring(err) .. "), moved to " .. bad
-end
-
-local function saveHud()
-  local ok, err = writeSafe(HUD_CFG, hudcfg.serialize(hud))
-  if not ok then print("WARNING: hud.cfg save failed (" .. tostring(err) .. "); old file kept") end
-end
+local function saveRadar() store.save(RADAR_DB, radar.serialize(radarDb)) end
+local function saveHud() store.save(HUD_CFG, hudcfg.serialize(hud)) end
+local function saveVisits() store.save(VISITS_DB, visits.serialize(visitLog)) end
 
 -- Missing or broken hud.cfg: the default HUD (a broken file is left alone
 -- until the next !hud change rewrites it).
 local function loadHud()
-  if not fs.exists(HUD_CFG) and fs.exists(HUD_CFG .. ".tmp") then fs.move(HUD_CFG .. ".tmp", HUD_CFG) end
-  if not fs.exists(HUD_CFG) then return hudcfg.new(), "default HUD" end
-  local f = fs.open(HUD_CFG, "r")
-  local text = f and f.readAll()
-  if f then f.close() end
+  local text = store.read(HUD_CFG)
+  if text == nil then return hudcfg.new(), "default HUD" end
   local cfg, warn = hudcfg.deserialize(text)
   return cfg, warn or "loaded hud.cfg"
-end
-
-local function saveVisits()
-  local ok, err = writeSafe(VISITS_DB, visits.serialize(visitLog))
-  if not ok then print("WARNING: visits.db save failed (" .. tostring(err) .. "); old file kept") end
-end
-
-local function loadVisits()
-  if not fs.exists(VISITS_DB) and fs.exists(VISITS_DB .. ".tmp") then fs.move(VISITS_DB .. ".tmp", VISITS_DB) end
-  if not fs.exists(VISITS_DB) then return {}, "no visits.db yet" end
-  local f = fs.open(VISITS_DB, "r")
-  local text = f and f.readAll()
-  if f then f.close() end
-  local log, err = visits.deserialize(text)
-  if log then return log, ("%d visit(s) logged"):format(#log) end
-  local bad = VISITS_DB .. ".bad"
-  if fs.exists(bad) then fs.delete(bad) end
-  fs.move(VISITS_DB, bad)
-  return {}, "visits.db was unreadable (" .. tostring(err) .. "), moved to " .. bad
-end
-
-local function readGraph(path)
-  local f = fs.open(path, "r")
-  local text = f and f.readAll()
-  if f then f.close() end
-  return nav.deserialize(text)
-end
-
--- Returns graph, message, loadedFromDb.
-local function loadGraph()
-  -- a crash between delete and move leaves only the temp file
-  if not fs.exists(DB) and fs.exists(DB .. ".tmp") then fs.move(DB .. ".tmp", DB) end
-  if not fs.exists(DB) then return nav.new(), "no " .. C.DB_NAME .. " yet, starting empty", false end
-  local g, err = readGraph(DB)
-  if g then return g, "loaded " .. DB, true end
-  local bad = DB .. ".bad"
-  if fs.exists(bad) then fs.delete(bad) end
-  fs.move(DB, bad)
-  local msg = "nav.db was unreadable (" .. tostring(err) .. "), moved to " .. bad
-  for i = 1, C.BACKUPS do
-    local bak = DB .. ".bak" .. i
-    if fs.exists(bak) then
-      local bg = readGraph(bak)
-      if bg then
-        fs.copy(bak, DB)
-        return bg, msg .. "; restored from " .. bak, false
-      end
-    end
-  end
-  return nav.new(), msg .. ", starting empty", false
-end
-
--- Rolling backups of a good nav.db: bak1 is the newest.
-local function rotateBackups()
-  local ok, err = pcall(function()
-    for i = C.BACKUPS, 2, -1 do
-      local older, newer = DB .. ".bak" .. i, DB .. ".bak" .. (i - 1)
-      if fs.exists(newer) then
-        if fs.exists(older) then fs.delete(older) end
-        fs.move(newer, older)
-      end
-    end
-    local b1 = DB .. ".bak1"
-    if fs.exists(b1) then fs.delete(b1) end
-    fs.copy(DB, b1)
-  end)
-  if not ok then print("WARNING: backup failed: " .. tostring(err)) end
 end
 
 ---------------------------------------------------------------------------
@@ -1791,15 +1686,16 @@ local function mainLoop()
 end
 
 local function main()
-  local loadMsg, loadedOk
-  graph, loadMsg, loadedOk = loadGraph()
+  local loadMsg, status
+  graph, loadMsg, status = store.loadWithBackups(DB, nav.deserialize, nav.new, C.BACKUPS)
+  if status == "missing" then loadMsg = loadMsg .. ", starting empty" end
   savedVersion = graph.version
-  if loadedOk then rotateBackups() end
+  if status == "loaded" then store.rotateBackups(DB, C.BACKUPS) end
   local radarMsg
-  radarDb, radarMsg = loadRadar()
+  radarDb, radarMsg = store.load(RADAR_DB, radar.deserialize, radar.new)
   local hudMsg, visitMsg
   hud, hudMsg = loadHud()
-  visitLog, visitMsg = loadVisits()
+  visitLog, visitMsg = store.load(VISITS_DB, visits.deserialize, function() return {} end)
   pcall(ar.setLabel, "NavHUD")
   ar.clear()
   ar.update()

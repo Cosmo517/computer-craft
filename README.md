@@ -7,10 +7,10 @@ Peripherals Player Detector). Player documentation: [docs/NAVHUD.md](docs/NAVHUD
 ## Layout
 | Path | What |
 |---|---|
-| `src/` | The program as it runs on the computer (`navhud.lua` entry point, logic modules, `startup.lua`). |
+| `src/` | The program as it runs on the computer: `navhud.lua` (entry point: peripherals, commands, drawing), pure logic modules `navlib.lua` (graph, routing), `radarlib.lua` (zones, trust, alerts, demo), `sitelib.lua` (sites = zones, per-site names), `hudcfg.lua` (HUD settings and layout), `visitlib.lua` (visit log), plus `navstore.lua` (safe file writes, loading, backups) and `startup.lua`. Tunables are the `C` table at the top of `navhud.lua`. |
 | `tests/navtest.lua`, `tests/*test.lua` | Unit tests for the pure modules. Also installed on the computer (run `navtest` etc. in game). |
 | `tests/sim/` | Headless simulation: a fake CC environment (`mockcc.lua`, `mock_sched.lua` = CC's event/parallel model, AR controller, chat box, player detector) and full-program scenarios `scen*.lua`. |
-| `tests/sim/fixtures/` | Copies of real graph / radar files used by some scenarios. |
+| `tests/sim/fixtures/` | Copies of real graph / radar files used by some scenarios, and `hud_golden.txt` (the baseline HUD, see `scen17.lua`). |
 | `tests/run_all.py` | Runs everything. |
 | `install.ps1` | Copies the program into a computer folder. |
 | `archive/` | Old one-off capability tests (not installed). |
