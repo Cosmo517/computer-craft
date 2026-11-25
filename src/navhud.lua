@@ -12,6 +12,7 @@
 
 local nav = require "navlib"
 local radar = require "radarlib"
+local sites = require "sitelib"
 
 ---------------------------------------------------------------------------
 -- Tunables (all distances in blocks, colours 0xAARRGGBB)
@@ -414,6 +415,61 @@ end
 
 local function dimName(d) return (tostring(d):gsub("^the_", "")) end
 
+-- Best known position of a player: goggles (precise) first, else the detector.
+-- Returns x, y, z, dim (dim from the detector, may be nil).
+local function positionOf(user)
+  local key = user:lower()
+  local w = getWearers()[key]
+  local p = radarCache.byName[key]
+  if w then return w.x, w.y, w.z, p and p.dim end
+  if p then return p.x, p.y, p.z, p.dim end
+  return nil
+end
+
+---------------------------------------------------------------------------
+-- Sites (radar base zones; see sitelib.lua)
+---------------------------------------------------------------------------
+-- Site key of where a player is: the zone they stand in, else the site of
+-- their nearest node ("" = unassigned). nil if their position is unknown.
+local function hereKey(user, w)
+  local x, y, z, dim
+  if w then x, y, z, dim = w.x, w.y, w.z, dimOf(user) else x, y, z, dim = positionOf(user) end
+  if not x then return nil end
+  local zn = sites.zoneAt(radarDb.zones, x, z, dim)
+  if zn then return sites.key(zn) end
+  local id = nav.nearest(graph, x, y, z, nil, nil, dim)
+  return id and sites.key(sites.zoneOfNode(graph, radarDb.zones, id)) or ""
+end
+
+-- The destination a player means (current site first). Replies and returns
+-- nil if there is none or it is ambiguous. cmd: e.g. "!nav" (for the hint).
+-- Returns entry { id, name, site }, all entries.
+local function findDestFor(user, query, w, cmd)
+  local all = sites.entries(graph, radarDb.zones)
+  local e, why, choices = sites.resolve(graph, radarDb.zones, query, hereKey(user, w), all)
+  if e then return e, all end
+  if why == "ambiguous" then
+    local t = {}
+    for i, c in ipairs(choices) do if i <= 6 then t[#t + 1] = sites.label(c, all) end end
+    if #choices > 6 then t[#t + 1] = "+" .. (#choices - 6) .. " more" end
+    reply(user, "'" .. query .. "' matches several destinations: " .. table.concat(t, ", ") ..
+      ". Say which, e.g. " .. cmd .. " " .. t[1])
+  elseif why == "nosite" then
+    reply(user, "No site called '" .. (query:match("^([^:]+):") or query) .. "'. Sites are base zones: !base list")
+  elseif why == "nonode" then
+    reply(user, "No such node.")
+  else
+    reply(user, "Unknown destination '" .. query .. "'. Try !nav list.")
+  end
+  return nil
+end
+
+-- Zone name of a node's site, or nil.
+local function siteName(id)
+  local zn = sites.zoneOfNode(graph, radarDb.zones, id)
+  return zn and zn.name
+end
+
 ---------------------------------------------------------------------------
 -- Graph helpers that need player state
 ---------------------------------------------------------------------------
@@ -430,7 +486,7 @@ local function nearbyLast(u, w)
   if not id then return nil end
   local n = graph.nodes[id]
   local sx, sy, sz = nav.snap(w.x, w.y, w.z)
-  if nav.dist(sx, sy, sz, n.x, n.y, n.z) <= C.JOIN_RANGE then return id end
+  if nav.sameDim(n.dim, dimOf(u)) and nav.dist(sx, sy, sz, n.x, n.y, n.z) <= C.JOIN_RANGE then return id end
   return nil
 end
 
@@ -444,26 +500,20 @@ local function describePlace(id, merged, prev)
   return s .. "."
 end
 
--- Route from a wearer to the destination called destKey. prevStart is the
--- start node used last tick (for hysteresis), or nil.
+-- Route from a wearer to node `goal`. prevStart is the start node used last
+-- tick (for hysteresis), or nil. dim: the wearer's dimension (or nil).
 -- Returns info table  or  nil, reason ("gone" / "empty" / "noroute").
-local function computeRoute(w, destKey, prevStart)
-  local goal = nav.findExact(graph, destKey)
-  if not goal then return nil, "gone" end
+local function computeRoute(w, goal, prevStart, dim)
+  if not graph.nodes[goal] then return nil, "gone" end
   local plan, why = nav.planRoute(graph, w.x, w.y, w.z, goal, {
     window = C.START_WINDOW, maxCand = C.START_MAX_CAND, edgeWidth = C.START_EDGE_WIDTH,
-    hysteresis = C.START_HYSTERESIS, prevStart = prevStart })
+    hysteresis = C.START_HYSTERESIS, prevStart = prevStart, dim = dim })
   if not plan then return nil, why end
   local pts = nav.routePolyline(graph, plan.path, w.x, w.y, w.z, C.SKIP_WIDTH)
   return { goal = goal, start = plan.start, startDist = plan.nearestDist, path = plan.path, pts = pts,
     remaining = nav.polylineLength(pts) }
 end
 
-local function routeFailText(why, display)
-  if why == "gone" then return "Destination " .. display .. " no longer exists." end
-  if why == "empty" then return "The graph is empty." end
-  return "No route to " .. display .. "; graph is disconnected."
-end
 
 ---------------------------------------------------------------------------
 -- Undo / redo: snapshots of the whole graph (serialized), shared by everyone.
@@ -515,7 +565,13 @@ end
 -- !nav check: health report (toast + one chat line + full detail on the terminal).
 local function cmdCheck(user)
   local w = getWearers()[user:lower()]
-  local r = nav.checkReport(graph, w and w.x, w and w.y, w and w.z, C.CHECK_LINK_RANGE, C.CHECK_MAX_SUGGEST)
+  local siteOf = sites.assign(graph, radarDb.zones)
+  local label = nil
+  if #radarDb.zones > 0 then
+    label = function(id, name) return siteOf[id] and (siteOf[id] .. ":" .. name) or name end
+  end
+  local r = nav.checkReport(graph, w and w.x, w and w.y, w and w.z, C.CHECK_LINK_RANGE, C.CHECK_MAX_SUGGEST,
+    { dim = dimOf(user), label = label, siteOf = siteOf })
   local toast, chat, term = nav.checkText(graph, r)
   print("---- !nav check (" .. user .. ") ----")
   for _, line in ipairs(term) do print(line) end
@@ -588,9 +644,9 @@ local function cmdStatus(user)
 end
 
 local function cmdList(user)
-  local list = nav.listDests(graph)
-  if #list == 0 then reply(user, "No destinations yet. Add one with !dest <name>."); return end
-  local s = "Destinations: " .. table.concat(list, ", ")
+  local all = sites.entries(graph, radarDb.zones)
+  if #all == 0 then reply(user, "No destinations yet. Add one with !dest <name>."); return end
+  local s = "Destinations: " .. sites.listText(all, #radarDb.zones > 0)
   if #s > 240 then s = s:sub(1, 237) .. "..." end
   reply(user, s)
 end
@@ -601,7 +657,7 @@ local function cmdRecord(user)
   local w = wearerOf(user)
   if not w then return end
   local prev = nearbyLast(u, w)
-  local id = nav.placeNode(graph, w.x, w.y, w.z, prev, C.MERGE_RADIUS)
+  local id = nav.placeNode(graph, w.x, w.y, w.z, prev, C.MERGE_RADIUS, dimOf(u))
   player(u).last = id
   player(u).recording = true
   player(u).name = user
@@ -614,7 +670,7 @@ local function cmdStop(user)
   player(u).recording = false
   local w = getWearers()[u]
   if w then
-    player(u).last = nav.placeNode(graph, w.x, w.y, w.z, validLast(u), C.MERGE_RADIUS)
+    player(u).last = nav.placeNode(graph, w.x, w.y, w.z, validLast(u), C.MERGE_RADIUS, dimOf(u))
   end
   local n = nav.count(graph)
   reply(user, "Recording stopped. Graph has " .. n .. " nodes.")
@@ -632,28 +688,29 @@ end
 local function cmdGo(user, dest)
   local w = wearerOf(user)
   if not w then return end
-  local id, info = nav.findDest(graph, dest)
-  if not id then
-    if info == "ambiguous" then
-      reply(user, "'" .. dest .. "' matches several destinations. !nav list")
-    else
-      reply(user, "Unknown destination '" .. dest .. "'. Try !nav list.")
-    end
-    return
-  end
-  local route, why = computeRoute(w, info:lower())
-  if not route then
-    reply(user, routeFailText(why, info))
-    return
-  end
-  local g = graph.nodes[route.goal]
-  if nav.dist(w.x, w.y, w.z, g.x, g.y, g.z) <= C.ARRIVE_DIST then
+  local e = findDestFor(user, dest, w, "!nav")
+  if not e then return end
+  local dim = dimOf(user)
+  local g = graph.nodes[e.id]
+  local otherDim = g.dim and dim and g.dim ~= dim
+  local route = (not otherDim) and computeRoute(w, e.id, nil, dim)
+  local info = e.name
+  if not otherDim and nav.dist(w.x, w.y, w.z, g.x, g.y, g.z) <= C.ARRIVE_DIST then
     reply(user, "You are already at " .. info .. ".")
     return
   end
   -- this player becomes "the navigator" (everyone's goggles show this route)
-  navState = { user = user:lower(), name = user, destKey = info:lower(), display = info }
-  reply(user, ("Navigating to %s (%d m). !nav off to stop."):format(info, math.floor(route.remaining + 0.5)))
+  navState = { user = user:lower(), name = user, goal = e.id, destName = e.name, display = info,
+    mode = route and "route" or "compass" }
+  local where = e.site and (" (" .. e.site .. ")") or ""
+  if route then
+    reply(user, ("Navigating to %s%s (%d m). !nav off to stop."):format(info, where, math.floor(route.remaining + 0.5)))
+  elseif otherDim then
+    reply(user, ("Navigating to %s%s: different dimension (%s). !nav off to stop."):format(info, where, dimName(g.dim)))
+  else
+    reply(user, ("Navigating to %s%s: no graph route from here, showing the direction (%d m). !nav off to stop."):format(
+      info, where, math.floor(nav.dist(w.x, w.y, w.z, g.x, g.y, g.z) + 0.5)))
+  end
 end
 
 -- !nav player <name>: follow a player the radar sees (detector or demo).
@@ -715,7 +772,7 @@ local function cmdWp(user, rest)
   if arg == "remove" then
     local w = wearerOf(user)
     if not w then return end
-    local id = nav.nearest(graph, w.x, w.y, w.z, C.ACTION_RADIUS)
+    local id = nav.nearest(graph, w.x, w.y, w.z, C.ACTION_RADIUS, nil, dimOf(u))
     if not id then reply(user, "No node within " .. C.ACTION_RADIUS .. " blocks."); return end
     local nb = nav.neighbours(graph, id)
     local names = graph.nodes[id].names
@@ -731,7 +788,7 @@ local function cmdWp(user, rest)
     local w = wearerOf(user)
     if not w then return end
     local prev = validLast(u)
-    local id, merged = nav.placeNode(graph, w.x, w.y, w.z, prev, C.MERGE_RADIUS)
+    local id, merged = nav.placeNode(graph, w.x, w.y, w.z, prev, C.MERGE_RADIUS, dimOf(u))
     player(u).last = id
     reply(user, describePlace(id, merged, prev))
   elseif arg == "undo" then
@@ -745,26 +802,38 @@ local function cmdDest(user, rest)
   local u = user:lower()
   local removeName = rest:match("^[Rr][Ee][Mm][Oo][Vv][Ee]%s+(.+)$")
   if removeName then
-    local id = nav.removeName(graph, removeName)
-    if id then reply(user, "Removed destination '" .. nav.cleanName(removeName) .. "' from node " .. id .. ".")
-    else reply(user, "No destination called '" .. nav.cleanName(removeName) .. "'.") end
+    local e = findDestFor(user, removeName, getWearers()[u], "!dest remove")
+    if not e then return end
+    if not nav.removeNameAt(graph, e.id, e.name) then reply(user, "No destination called '" .. nav.cleanName(removeName) .. "'."); return end
+    reply(user, "Removed destination '" .. nav.cleanName(removeName) .. "'" .. (e.site and (" (" .. e.site .. ")") or "") ..
+      " from node " .. e.id .. ".")
     return
   end
   if rest == "" or rest:lower() == "remove" then
     reply(user, "Usage: !dest <name>  or  !dest remove <name>")
     return
   end
-  -- check the name before touching the graph
+  -- check the name before touching the graph (unique within the site)
   local ok, why = nav.validName(rest)
   if not ok then reply(user, why); return end
-  local other = nav.findExact(graph, rest)
-  if other then reply(user, "'" .. nav.cleanName(rest) .. "' is already used at node " .. other .. "."); return end
   local w = wearerOf(user)
   if not w then return end
+  local dim = dimOf(u)
+  local sx, sy, sz = nav.snap(w.x, w.y, w.z)
+  local existing = nav.nearest(graph, sx, sy, sz, C.MERGE_RADIUS, nil, dim)
+  local zn
+  if existing then zn = sites.zoneOfNode(graph, radarDb.zones, existing) else zn = sites.zoneAt(radarDb.zones, sx, sz, dim) end
+  local free, other = sites.nameFree(graph, radarDb.zones, rest, sites.key(zn))
+  if not free then
+    reply(user, "'" .. nav.cleanName(rest) .. "' is already used at node " .. other .. (zn and (" in " .. zn.name) or "") .. ".")
+    return
+  end
   local prev = nearbyLast(u, w)
-  local id, merged = nav.addNode(graph, w.x, w.y, w.z, C.MERGE_RADIUS)
+  local id, merged = nav.addNode(graph, w.x, w.y, w.z, C.MERGE_RADIUS, dim)
   if not merged and prev then nav.link(graph, prev, id) end
-  local added, why2 = nav.addName(graph, id, rest)
+  local added, why2 = nav.addName(graph, id, rest, function(a, b)
+    return sites.key(sites.zoneOfNode(graph, radarDb.zones, a)) == sites.key(sites.zoneOfNode(graph, radarDb.zones, b))
+  end)
   if not added then reply(user, why2); return end
   player(u).last = id
   reply(user, "Destination '" .. nav.cleanName(rest) .. "' set at node " .. id ..
@@ -805,7 +874,7 @@ local function cmdLink(user, unlink, rest)
     nav.unlink(graph, last, best)
     reply(user, ("Unlinked %d-%d."):format(last, best))
   else
-    local other = nav.nearest(graph, w.x, w.y, w.z, C.ACTION_RADIUS, last)
+    local other = nav.nearest(graph, w.x, w.y, w.z, C.ACTION_RADIUS, last, dimOf(u))
     if not other then reply(user, "No other node within " .. C.ACTION_RADIUS .. " blocks."); return end
     if nav.link(graph, last, other) then reply(user, ("Linked %d-%d."):format(last, other))
     else reply(user, ("%d and %d are already linked."):format(last, other)) end
@@ -819,15 +888,13 @@ end
 local RADAR_HELP = "Radar: !radar on|off|debug, !radar demo [off], !base set <radius> [name], !base remove [name], " ..
   "!base list, !trust <name>|list, !untrust <name>, !esp [on|off]. Trusted-only: trust, base set/remove, esp, demo."
 
--- Best known position of a player: goggles (precise) first, else the detector.
--- Returns x, y, z, dim (dim from the detector, may be nil).
-local function positionOf(user)
-  local key = user:lower()
-  local w = getWearers()[key]
-  local p = radarCache.byName[key]
-  if w then return w.x, w.y, w.z, p and p.dim end
-  if p then return p.x, p.y, p.z, p.dim end
-  return nil
+
+-- After zones change: names that now exist twice within one site (never
+-- changed or lost; commands will ask which one is meant).
+local function dupNote()
+  local d = sites.duplicates(sites.entries(graph, radarDb.zones))
+  if #d == 0 then return "" end
+  return " Names now shared within a site: " .. table.concat(d, ", ") .. " (NavHUD will ask which one)."
 end
 
 local function cmdBase(user, rest)
@@ -850,15 +917,15 @@ local function cmdBase(user, rest)
     if not ok then reply(user, res); return end
     saveRadar()
     alertVersion = -1 -- zones changed: re-check alerts on the current snapshot
-    reply(user, ("Zone '%s' set: radius %d around you%s."):format(res.name, res.r,
-      dim and (" in " .. dim) or " (dimension unknown: matches any)"))
+    reply(user, ("Zone '%s' set: radius %d around you%s.%s"):format(res.name, res.r,
+      dim and (" in " .. dim) or " (dimension unknown: matches any)", dupNote()))
   elseif sub == "remove" then
     if not admin(user) then return end
     local name = args or "base"
     if radar.removeZone(radarDb, name) then
       saveRadar()
       alertVersion = -1
-      reply(user, "Zone '" .. name .. "' removed.")
+      reply(user, "Zone '" .. name .. "' removed." .. dupNote())
     else reply(user, "No zone called '" .. name .. "'.") end
   else
     reply(user, "Usage: !base set <radius> [name] | remove [name] | list")
@@ -1144,7 +1211,7 @@ local function drawFollow(w)
   local plan = nav.planToPoint(graph, w.x, w.y, w.z, t.x, t.y, t.z, {
     window = C.START_WINDOW, maxCand = C.START_MAX_CAND, edgeWidth = C.START_EDGE_WIDTH,
     hysteresis = C.START_HYSTERESIS, prevStart = navState.start, skipWidth = C.SKIP_WIDTH,
-    targetRange = C.FOLLOW_NODE_RANGE })
+    targetRange = C.FOLLOW_NODE_RANGE, dim = myDim, targetDim = t.dim })
   if not plan then
     navState.start = nil
     drawTag(w, t, math.floor(straight + 0.5))
@@ -1167,19 +1234,49 @@ local function drawNav(wearers)
   local w = wearers[navState.user]
   if not w then return end -- navigator offline: keep the state, draw nothing
   if navState.kind == "player" then return drawFollow(w) end
-  local route, why = computeRoute(w, navState.destKey, navState.start)
-  if not route then
-    reply(navState.name, routeFailText(why, navState.display))
+  local g = graph.nodes[navState.goal]
+  if not g or not nav.hasName(graph, navState.goal, navState.destName) then -- removed (or undone)
+    reply(navState.name, "Destination " .. navState.display .. " no longer exists.")
     navState = nil
     return
   end
-  navState.start = route.start -- remembered for hysteresis next tick
-  local g = graph.nodes[route.goal]
-  if nav.dist(w.x, w.y, w.z, g.x, g.y, g.z) <= C.ARRIVE_DIST then
+  local dim = dimOf(navState.user)
+  local otherDim = g.dim and dim and g.dim ~= dim
+  if not otherDim and nav.dist(w.x, w.y, w.z, g.x, g.y, g.z) <= C.ARRIVE_DIST then
     reply(navState.name, "Arrived at " .. navState.display .. ".")
     navState = nil
     return
   end
+  local route = (not otherDim) and computeRoute(w, navState.goal, navState.start, dim)
+  local mode = route and "route" or "compass"
+  if navState.mode ~= mode then -- the HUD says when this changes (chat would be too slow / spammy)
+    addToast(navState.name, route and ("Route to " .. navState.display .. " found.") or
+      ("No graph route to " .. navState.display .. " from here: showing the direction."))
+    navState.mode = mode
+  end
+  if not route then -- compass: no lines, straight-line distance and direction
+    navState.start = nil
+    local site = siteName(navState.goal)
+    local extra = site and { { "Site: " .. site, C.CARD_TEXT } } or {}
+    if otherDim then
+      extra[#extra + 1] = { "Different dimension: " .. dimName(g.dim), C.CARD_WARN }
+      local lines = { { "-> " .. navState.display, C.CARD_TITLE } }
+      for _, l in ipairs(extra) do lines[#lines + 1] = l end
+      drawCard(lines)
+      return
+    end
+    local metres = math.floor(nav.dist(w.x, w.y, w.z, g.x, g.y, g.z) + 0.5)
+    if metres <= C.DRAW_RANGE then
+      ar.drawText3D("nav.dest.label", C.MARKER_TEXT_COLOR, g.x, g.y + C.MARKER_TEXT_UP, g.z, 0, 0, 1,
+        navState.display .. " - " .. metres .. "m", true)
+      ar.setBillboard("nav.dest.label", true)
+      mark("nav.dest.label")
+      line3("nav.dest.pole", C.MARKER_COLOR, g.x, g.y + C.ROUTE_LIFT, g.z, g.x, g.y + C.MARKER_POLE, g.z)
+    end
+    drawCard(compassLines(w, navState.display, g.x, g.y, g.z, extra))
+    return
+  end
+  navState.start = route.start -- remembered for hysteresis next tick
 
   drawRouteLines(route.pts) -- world-anchored, faded
   local lift = C.ROUTE_LIFT
@@ -1307,7 +1404,7 @@ local function recordTick(wearers)
       local sx, sy, sz = nav.snap(w.x, w.y, w.z)
       local n = last and graph.nodes[last]
       if not n or nav.dist(sx, sy, sz, n.x, n.y, n.z) >= C.RECORD_STEP then
-        p.last = nav.placeNode(graph, w.x, w.y, w.z, last, C.MERGE_RADIUS)
+        p.last = nav.placeNode(graph, w.x, w.y, w.z, last, C.MERGE_RADIUS, dimOf(u))
       end
     end
   end

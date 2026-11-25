@@ -140,8 +140,11 @@ function SCENARIO()
   wear("Steve", 0.3, 64, 0.3, 270)
   say("Steve", "!nav island")
   tick(2)
-  check("no route reply", chatHas("Steve", "No route to Island; graph is disconnected"), lastChat("Steve"))
-  check("not navigating after no route", count("nav.seg.") == 0)
+  -- Part 4: no route -> compass (was: "No route ..." and stop)
+  check("no route: compass reply", chatHas("Steve", "Navigating to Island: no graph route from here"), lastChat("Steve"))
+  check("no route: no route lines", count("nav.seg.") == 0)
+  check("no route: compass card", el("hud.card.l2") and el("hud.card.l2").text == "707 m straight" and
+    el("hud.card.l4") and el("hud.card.l4").text == "No graph route", el("hud.card.l2") and el("hud.card.l2").text)
 
   -- far from graph
   wear("Steve", 0.3, 64, 40.3, 180)

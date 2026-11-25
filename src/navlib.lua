@@ -1,7 +1,8 @@
 -- navlib: pure navigation logic for NavHUD (no peripheral calls).
 --
 -- Graph layout (this is also exactly what is saved to nav.db):
---   g.nodes[id] = { x = .., y = .., z = .., names = { "Storage", ... }, nbr = { [otherId] = true, ... } }
+--   g.nodes[id] = { x = .., y = .., z = .., names = { "Storage", ... }, nbr = { [otherId] = true, ... },
+--                   dim = "overworld" (optional: the dimension, when the detector knew it) }
 --   g.nextId    = next free node id
 --   g.version   = bumped on every change (lets the renderer know when to rebuild)
 -- Edges are undirected (stored on both ends); weight = 3D distance between the nodes.
@@ -30,6 +31,16 @@ end
 
 local function ndist(a, b) return navlib.dist(a.x, a.y, a.z, b.x, b.y, b.z) end
 navlib.nodeDist = ndist
+
+-- Dimensions: nil means "unknown" and matches any dimension.
+local function sameDim(a, b) return a == nil or b == nil or a == b end
+navlib.sameDim = sameDim
+
+-- "minecraft:the_nether" -> "the_nether"; nil / "" -> nil.
+function navlib.normDim(d)
+  if type(d) ~= "string" or d == "" then return nil end
+  return (d:lower():gsub("^minecraft:", ""))
+end
 
 -- Feet height rounded to the nearest 1/8 block (63.4999999 -> 63.5, 63.13 -> 63.125).
 function navlib.snapY(y)
@@ -62,11 +73,12 @@ function navlib.count(g)
 end
 
 -- Nearest node to a point within maxDist (nil = unlimited). excludeId is skipped.
+-- dim (optional): nodes known to be in another dimension are skipped.
 -- Returns id, distance (or nil).
-function navlib.nearest(g, x, y, z, maxDist, excludeId)
+function navlib.nearest(g, x, y, z, maxDist, excludeId, dim)
   local bestId, bestD = nil, math.huge
   for id, node in pairs(g.nodes) do
-    if id ~= excludeId then
+    if id ~= excludeId and sameDim(node.dim, dim) then
       local d = navlib.dist(x, y, z, node.x, node.y, node.z)
       if d < bestD then bestId, bestD = id, d end
     end
@@ -76,15 +88,16 @@ function navlib.nearest(g, x, y, z, maxDist, excludeId)
 end
 
 -- Add a node at a (raw, unsnapped) position. If a node already exists within
--- mergeRadius of the snapped position, that node is reused instead.
+-- mergeRadius of the snapped position (and in the same dimension), that node
+-- is reused instead. dim (optional) is stored on a new node.
 -- Returns id, merged(bool).
-function navlib.addNode(g, x, y, z, mergeRadius)
+function navlib.addNode(g, x, y, z, mergeRadius, dim)
   local sx, sy, sz = navlib.snap(x, y, z)
-  local existing = navlib.nearest(g, sx, sy, sz, mergeRadius or 0)
+  local existing = navlib.nearest(g, sx, sy, sz, mergeRadius or 0, nil, dim)
   if existing then return existing, true end
   local id = g.nextId
   g.nextId = id + 1
-  g.nodes[id] = { x = sx, y = sy, z = sz, names = {}, nbr = {} }
+  g.nodes[id] = { x = sx, y = sy, z = sz, names = {}, nbr = {}, dim = dim }
   changed(g)
   return id, false
 end
@@ -109,11 +122,13 @@ function navlib.unlink(g, a, b)
   return true
 end
 
--- Add (or merge) a node and link it to prevId (if given and different).
+-- Add (or merge) a node and link it to prevId (if given, different, and not
+-- known to be in another dimension, e.g. after walking through a portal).
 -- Returns id, merged.
-function navlib.placeNode(g, x, y, z, prevId, mergeRadius)
-  local id, merged = navlib.addNode(g, x, y, z, mergeRadius)
-  if prevId and prevId ~= id and g.nodes[prevId] then navlib.link(g, prevId, id) end
+function navlib.placeNode(g, x, y, z, prevId, mergeRadius, dim)
+  local id, merged = navlib.addNode(g, x, y, z, mergeRadius, dim)
+  local prev = prevId and g.nodes[prevId]
+  if prev and prevId ~= id and sameDim(prev.dim, g.nodes[id].dim) then navlib.link(g, prevId, id) end
   return id, merged
 end
 
@@ -155,6 +170,9 @@ function navlib.validName(s)
   local clean = navlib.cleanName(s)
   if clean == "" then return false, "Name is empty." end
   if #clean > navlib.MAX_NAME_LEN then return false, "Name is too long (max " .. navlib.MAX_NAME_LEN .. ")." end
+  if clean:find(":", 1, true) or clean:sub(1, 1) == "#" then
+    return false, "Names can't contain ':' or start with '#' (used for site:name and #id)."
+  end
   if navlib.RESERVED[clean:lower()] then return false, "'" .. clean .. "' is a reserved word." end
   return true
 end
@@ -190,20 +208,59 @@ function navlib.findDest(g, name)
   return nil, hits == 0 and "none" or "ambiguous"
 end
 
--- Add a name to a node. Returns true, or false + reason.
-function navlib.addName(g, id, name)
+-- Nodes that have a name (case-insensitive), sorted.
+function navlib.nodesNamed(g, name)
+  local key, list = navlib.nameKey(name), {}
+  for id, node in pairs(g.nodes) do
+    for _, n in ipairs(node.names) do
+      if n:lower() == key then list[#list + 1] = id; break end
+    end
+  end
+  table.sort(list)
+  return list
+end
+
+-- Display form of `name` on node id, or nil if the node doesn't have it.
+function navlib.hasName(g, id, name)
+  local node, key = g.nodes[id], navlib.nameKey(name)
+  if not node then return nil end
+  for _, n in ipairs(node.names) do if n:lower() == key then return n end end
+  return nil
+end
+
+-- Add a name to a node. Names must be unique within a scope: sameScope(a, b)
+-- says whether nodes a and b share one (default: the whole graph).
+-- Returns true, or false + reason.
+function navlib.addName(g, id, name, sameScope)
   local ok, why = navlib.validName(name)
   if not ok then return false, why end
   local clean = navlib.cleanName(name)
-  local other = navlib.findExact(g, clean)
-  if other == id then return false, "Node " .. id .. " already has that name." end
+  if navlib.hasName(g, id, clean) then return false, "Node " .. id .. " already has that name." end
+  local other
+  for _, o in ipairs(navlib.nodesNamed(g, clean)) do
+    if not sameScope or sameScope(id, o) then other = o; break end
+  end
   if other then return false, "'" .. clean .. "' is already used at node " .. other .. "." end
   table.insert(g.nodes[id].names, clean)
   changed(g)
   return true
 end
 
--- Remove a name wherever it is. Returns the node id, or nil.
+-- Remove a name from one node. Returns true if it had it.
+function navlib.removeNameAt(g, id, name)
+  local node, key = g.nodes[id], navlib.nameKey(name)
+  if not node then return false end
+  for i, n in ipairs(node.names) do
+    if n:lower() == key then
+      table.remove(node.names, i)
+      changed(g)
+      return true
+    end
+  end
+  return false
+end
+
+-- Remove a name wherever it is (the first node that has it). Returns the node id, or nil.
 function navlib.removeName(g, name)
   local key = navlib.nameKey(name)
   for id, node in pairs(g.nodes) do
@@ -309,10 +366,11 @@ end
 --   * both ends of any link the player stands beside (within edgeWidth sideways,
 --     between its ends): sideways distance + distance along the link to that end.
 -- Returns approach[id] = distance, nearestId, nearestDist.
-function navlib.startCandidates(g, px, py, pz, window, maxCand, edgeWidth)
+-- dim (optional): only nodes that may be in the player's dimension count.
+function navlib.startCandidates(g, px, py, pz, window, maxCand, edgeWidth, dim)
   local all = {}
   for id, n in pairs(g.nodes) do
-    all[#all + 1] = { id = id, d = navlib.dist(px, py, pz, n.x, n.y, n.z) }
+    if sameDim(n.dim, dim) then all[#all + 1] = { id = id, d = navlib.dist(px, py, pz, n.x, n.y, n.z) } end
   end
   if #all == 0 then return {}, nil, nil end
   table.sort(all, function(a, b) return a.d < b.d end)
@@ -325,7 +383,7 @@ function navlib.startCandidates(g, px, py, pz, window, maxCand, edgeWidth)
   for a, na in pairs(g.nodes) do
     for b in pairs(na.nbr) do
       local nb = g.nodes[b]
-      if a < b and nb then
+      if a < b and nb and sameDim(na.dim, dim) and sameDim(nb.dim, dim) then
         local ex, ey, ez = nb.x - na.x, nb.y - na.y, nb.z - na.z
         local len2 = ex * ex + ey * ey + ez * ez
         if len2 > 0 then
@@ -351,13 +409,13 @@ end
 -- prevStart (the start used last tick) is still a reachable candidate and is no more than
 -- opts.hysteresis worse than the best, it is kept, so the route doesn't flip
 -- between two near-equal choices.
--- opts: window, maxCand, edgeWidth, hysteresis, prevStart.
+-- opts: window, maxCand, edgeWidth, hysteresis, prevStart, dim (the player's).
 -- Returns { path, start, cost, nearestDist }  or  nil, reason ("gone" / "empty" / "noroute").
 function navlib.planRoute(g, px, py, pz, goal, opts)
   opts = opts or {}
   if not g.nodes[goal] then return nil, "gone" end
   local approach, nearestId, nearestDist = navlib.startCandidates(g, px, py, pz,
-    opts.window or 10, opts.maxCand or 8, opts.edgeWidth or 3)
+    opts.window or 10, opts.maxCand or 8, opts.edgeWidth or 3, opts.dim)
   if not nearestId then return nil, "empty" end
   local dist, nextHop = navlib.distancesTo(g, goal)
   local best, bestCost, bestApp = nil, math.huge, math.huge
@@ -485,14 +543,14 @@ end
 -- graph to the node nearest the target among the nodes the player can reach,
 -- then a straight final leg to the target.
 -- opts: as planRoute, plus targetRange (the chosen node must be this close to
--- the target, default 15).
+-- the target, default 15) and targetDim (the target's dimension).
 -- Returns { pts, legFrom, remaining, start, goal, nearestDist }  (legFrom =
 -- distance along pts where the final leg starts)  or  nil, reason:
 --   "empty" (no graph) / "far" (target far from every reachable node).
 function navlib.planToPoint(g, px, py, pz, tx, ty, tz, opts)
   opts = opts or {}
   local approach, nearestId, nearestDist = navlib.startCandidates(g, px, py, pz,
-    opts.window or 10, opts.maxCand or 8, opts.edgeWidth or 3)
+    opts.window or 10, opts.maxCand or 8, opts.edgeWidth or 3, opts.dim)
   if not nearestId then return nil, "empty" end
   local straight = navlib.dist(px, py, pz, tx, ty, tz)
   if straight <= nearestDist then
@@ -505,7 +563,7 @@ function navlib.planToPoint(g, px, py, pz, tx, ty, tz, opts)
   for id in pairs(reach) do
     local n = g.nodes[id]
     local d = navlib.dist(tx, ty, tz, n.x, n.y, n.z)
-    if d < gd then goal, gd = id, d end
+    if d < gd and sameDim(n.dim, opts.targetDim) then goal, gd = id, d end
   end
   if not goal or gd > (opts.targetRange or 15) then return nil, "far" end
   local plan = navlib.planRoute(g, px, py, pz, goal, opts)
@@ -581,10 +639,11 @@ end
 -- Graph health (!nav check)
 ---------------------------------------------------------------------------
 
--- Connected pieces ("sites"). Returns
+-- Connected pieces of the graph. Returns
 --   comps     = list of { nodes = {ids, sorted}, dests = {names, sorted} }, biggest first
 --   compOf[id] = index into comps
-function navlib.components(g)
+-- label(id, name) (optional) gives the text used for a destination in dests.
+function navlib.components(g, label)
   local seen, comps = {}, {}
   local ids = {}
   for id in pairs(g.nodes) do ids[#ids + 1] = id end
@@ -596,7 +655,7 @@ function navlib.components(g)
       while #stack > 0 do
         local u = table.remove(stack)
         comp.nodes[#comp.nodes + 1] = u
-        for _, nm in ipairs(g.nodes[u].names) do comp.dests[#comp.dests + 1] = nm end
+        for _, nm in ipairs(g.nodes[u].names) do comp.dests[#comp.dests + 1] = label and label(u, nm) or nm end
         for v in pairs(g.nodes[u].nbr) do
           if g.nodes[v] and not seen[v] then seen[v] = true; stack[#stack + 1] = v end
         end
@@ -616,7 +675,9 @@ function navlib.components(g)
 end
 
 -- Health report. px/py/pz (optional) is the player's position, used for
--- "unreachable from where you are". Returns {
+-- "unreachable from where you are". opts (optional): dim = the player's
+-- dimension, label(id, name) = destination text, siteOf[id] = site name
+-- (pieces list the sites they touch). Returns {
 --   comps, compOf,
 --   isolated    = {ids with no links},
 --   nearest     = player's nearest node id (or nil),
@@ -624,16 +685,27 @@ end
 --   suggestions = {{ a, b, d }} : unlinked node pairs in different pieces within
 --                 linkRange, the closest pair per pair of pieces, closest first,
 --                 at most maxSuggest }
-function navlib.checkReport(g, px, py, pz, linkRange, maxSuggest)
-  linkRange, maxSuggest = linkRange or 6, maxSuggest or 5
-  local comps, compOf = navlib.components(g)
+function navlib.checkReport(g, px, py, pz, linkRange, maxSuggest, opts)
+  linkRange, maxSuggest, opts = linkRange or 6, maxSuggest or 5, opts or {}
+  local comps, compOf = navlib.components(g, opts.label)
+  if opts.siteOf then
+    for _, c in ipairs(comps) do
+      local seen = {}
+      c.sites = {}
+      for _, id in ipairs(c.nodes) do
+        local st = opts.siteOf[id]
+        if st and not seen[st] then seen[st] = true; c.sites[#c.sites + 1] = st end
+      end
+      table.sort(c.sites, function(a, b) return a:lower() < b:lower() end)
+    end
+  end
   local r = { comps = comps, compOf = compOf, isolated = {}, suggestions = {} }
   for id, n in pairs(g.nodes) do
     if next(n.nbr) == nil then r.isolated[#r.isolated + 1] = id end
   end
   table.sort(r.isolated)
   if px then
-    r.nearest = navlib.nearest(g, px, py, pz)
+    r.nearest = navlib.nearest(g, px, py, pz, nil, nil, opts.dim)
     if r.nearest then
       r.unreachable = {}
       for i, c in ipairs(comps) do
@@ -648,7 +720,7 @@ function navlib.checkReport(g, px, py, pz, linkRange, maxSuggest)
   local best = {}
   for a, na in pairs(g.nodes) do
     for b, nb in pairs(g.nodes) do
-      if a < b and compOf[a] ~= compOf[b] then
+      if a < b and compOf[a] ~= compOf[b] and sameDim(na.dim, nb.dim) then
         local d = ndist(na, nb)
         if d <= linkRange then
           local ca, cb = math.min(compOf[a], compOf[b]), math.max(compOf[a], compOf[b])
@@ -674,9 +746,10 @@ end
 -- Text for a report: toast (<= 3 short lines), one chat line, full terminal lines.
 function navlib.checkText(g, r)
   local n, e, d = navlib.count(g)
-  local term = { ("Graph: %d nodes, %d links, %d destinations, %d site(s)"):format(n, e, d, #r.comps) }
+  local term = { ("Graph: %d nodes, %d links, %d destinations, %d piece(s)"):format(n, e, d, #r.comps) }
   for i, c in ipairs(r.comps) do
-    term[#term + 1] = ("  site %d: %d node(s)%s"):format(i, #c.nodes,
+    term[#term + 1] = ("  piece %d: %d node(s)%s%s"):format(i, #c.nodes,
+      (c.sites and #c.sites > 0) and (", sites: " .. table.concat(c.sites, ", ")) or "",
       #c.dests > 0 and (", dests: " .. table.concat(c.dests, ", ")) or "")
   end
   if #r.isolated > 0 then
@@ -699,7 +772,7 @@ function navlib.checkText(g, r)
 
   local health
   if #r.comps <= 1 and #r.isolated == 0 then health = "OK" else health = "needs links" end
-  local toast = { ("Graph %s: %d nodes, %d site(s), %d isolated"):format(health, n, #r.comps, #r.isolated) }
+  local toast = { ("Graph %s: %d nodes, %d piece(s), %d isolated"):format(health, n, #r.comps, #r.isolated) }
   if r.unreachable and #r.unreachable > 0 then
     toast[#toast + 1] = "Unreachable: " .. table.concat(r.unreachable, ", ")
   end
@@ -739,7 +812,7 @@ function navlib.deserialize(s)
         if type(nm) == "string" then names[#names + 1] = nm end
       end
     end
-    g.nodes[id] = { x = n.x, y = n.y, z = n.z, names = names, nbr = {} }
+    g.nodes[id] = { x = n.x, y = n.y, z = n.z, names = names, nbr = {}, dim = navlib.normDim(n.dim) }
     if id > maxId then maxId = id end
   end
   for id, n in pairs(t.nodes) do

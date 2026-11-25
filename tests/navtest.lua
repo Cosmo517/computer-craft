@@ -298,12 +298,12 @@ do
   check("check: far isolated node not suggested", not (s[3]))
   local toast, chat, term = nav.checkText(g, r)
   check("checkText: toast <= 3 lines", #toast <= 3 and #toast >= 1, #toast)
-  check("checkText: toast summary", toast[1] == "Graph needs links: 7 nodes, 4 site(s), 2 isolated", toast[1])
+  check("checkText: toast summary", toast[1] == "Graph needs links: 7 nodes, 4 piece(s), 2 isolated", toast[1])
   check("checkText: toast suggestion", toast[3] and toast[3]:find("#1%-#7 %(2%.0 m%) %+1 more"), toast[3])
   check("checkText: chat one line mentions unreachable", not chat:find("\n") and chat:find("Unreachable: mine"), chat)
   local all = table.concat(term, "\n")
   check("checkText: terminal lists candidates", all:find("!link candidates: #1%-#7 %(2%.0 m%), #3%-#4 %(3%.0 m%)"), all)
-  check("checkText: terminal lists sites", all:find("site 2: 2 node%(s%), dests: mine"))
+  check("checkText: terminal lists pieces", all:find("piece 2: 2 node%(s%), dests: mine"))
   check("checkText: terminal lists isolated", all:find("Isolated nodes: #6 #7"))
 
   local r2 = nav.checkReport(g, nil, nil, nil, 6, 1)
@@ -475,6 +475,43 @@ do
   check("matchName: exact despite a longer name", nav.matchName(names, "BOB") == "Bob")
   check("matchName: none", select(2, nav.matchName(names, "zed")) == "none")
   check("player is a reserved name", not nav.validName("Player"))
+end
+
+---------------------------------------------------------------------------
+-- Dimensions (optional node.dim; nil = any)
+---------------------------------------------------------------------------
+do
+  local g = nav.new()
+  local o = nav.addNode(g, 0.5, 64, 0.5, 2.5, "overworld")
+  local n, merged = nav.addNode(g, 0.5, 64, 0.5, 2.5, "the_nether")
+  check("dim: no merge across dimensions", n ~= o and not merged)
+  local u, m2 = nav.addNode(g, 1.5, 64, 0.5, 2.5, nil)
+  check("dim: unknown dim merges with any", m2 and (u == o or u == n))
+  check("dim: nearest skips other dimension", nav.nearest(g, 0.5, 64, 0.5, nil, nil, "the_nether") == n)
+  check("dim: nearest without dim sees all", nav.nearest(g, 0.5, 64, 0.5) ~= nil)
+  local p2 = nav.placeNode(g, 0.5, 64, 9.5, n, 2.5, "overworld")
+  check("dim: placeNode doesn't link across dimensions", not g.nodes[p2].nbr[n])
+  local p3 = nav.placeNode(g, 0.5, 64, 13.5, p2, 2.5, "overworld")
+  check("dim: placeNode links within a dimension", g.nodes[p3].nbr[p2] == true)
+  local app = nav.startCandidates(g, 0.5, 64, 0.5, 10, 8, 3, "the_nether")
+  local onlyNether = true
+  for id in pairs(app) do if g.nodes[id].dim and g.nodes[id].dim ~= "the_nether" then onlyNether = false end end
+  check("dim: start candidates in the player's dimension only", onlyNether and app[n] ~= nil)
+  local g2 = nav.deserialize(nav.serialize(g))
+  check("dim: saved and loaded", g2.nodes[n].dim == "the_nether" and g2.nodes[o].dim == "overworld")
+  local old = nav.deserialize("{ nodes = { [1] = { x = 1.5, y = 64, z = 1.5, names = { \"a\" }, nbr = {} } }, nextId = 2 }")
+  check("dim: old graphs (no dim) load, dim nil", old and old.nodes[1].dim == nil)
+  check("dim: old graph re-saves without a dim field", not nav.serialize(old):find("dim"))
+  check("normDim", nav.normDim("minecraft:The_Nether") == "the_nether" and nav.normDim("") == nil)
+  -- names: per-scope uniqueness
+  local g3 = nav.new()
+  local a = nav.addNode(g3, 0.5, 64, 0.5, 0.1)
+  local b = nav.addNode(g3, 100.5, 64, 0.5, 0.1)
+  check("addName: default scope is global", nav.addName(g3, a, "Home") and not nav.addName(g3, b, "home"))
+  check("addName: other scope allows the same name", nav.addName(g3, b, "home", function() return false end))
+  check("nodesNamed", #nav.nodesNamed(g3, "HOME") == 2)
+  check("removeNameAt only that node", nav.removeNameAt(g3, b, "Home") and #nav.nodesNamed(g3, "home") == 1)
+  check("validName: no ':' or leading '#'", not nav.validName("a:b") and not nav.validName("#3"))
 end
 
 print(("%d passed, %d failed"):format(pass, fail))

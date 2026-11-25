@@ -19,28 +19,28 @@ Files: `navhud.lua` (the program), `navlib.lua` and `radarlib.lua` (logic), `nav
 ## Commands (type them in chat)
 | Command | What it does |
 |---|---|
-| `!nav <place>` (or `!navigate <place>`) | Navigate there. Names are case-insensitive, and an unambiguous start works (`!nav stor`). |
+| `!nav <place>` (or `!navigate <place>`) | Navigate there. Names are case-insensitive, and an unambiguous start works (`!nav stor`). With several bases, `!nav <site>:<place>` picks the base (see "Sites"); `!nav #12` goes to node 12. |
 | `!nav player <name>` | Navigate to a player (trusted only; needs the player detector, or `!radar demo` for its fake players). Case-insensitive, an unambiguous start works. See "Navigating to a player" below. |
 | `!nav off` | Stop navigating. |
-| `!nav list` | List destinations. |
+| `!nav list` | List destinations (grouped by site once there are base zones). |
 | `!nav status` | Graph size, who is navigating or recording, and your last node. |
 | `!nav help` | One-line help in chat (this file is the full help). |
 | `!nav record` / `!nav stop` | Start/stop recording a trail. While recording, a node is dropped every 4 blocks you walk, linked to the previous one. |
 | `!wp` | Drop a node where you stand, linked to your last node. |
 | `!wp remove` | Remove the nearest node within 4 blocks. If it was in the middle of a corridor (exactly 2 links), its neighbours are joined. |
-| `!dest <name>` | Name the node you are standing at (a node is created if there is none within 2.5 blocks). |
-| `!dest remove <name>` | Remove a name. |
+| `!dest <name>` | Name the node you are standing at (a node is created if there is none within 2.5 blocks). Names must be unique within a site. |
+| `!dest remove <name>` | Remove a name (same rules as `!nav <place>` for which one; `!dest remove south:storage` is explicit). |
 | `!link` | Link your last node to the nearest other node within 4 blocks. Use it for junctions and loops. |
 | `!link #4 #9` | Link two nodes by id, from anywhere (ids are shown in edit view and by `!nav check`). |
 | `!unlink` / `!unlink #4 #9` | Remove the link between your last node and the nearest of its neighbours within 4 blocks, or between two nodes by id. |
-| `!nav check` | Graph health check. The screen shows a 3-line summary and chat gets one line; the full report is on the computer. It reports how many separate pieces ("sites") the graph has, their sizes and destinations, destinations you can't reach from where you stand, nodes with no links, and up to 5 `!link` suggestions (closest pairs of nodes in different pieces, within 6 blocks). |
+| `!nav check` | Graph health check. The screen shows a 3-line summary and chat gets one line; the full report is on the computer. It reports how many separate pieces the graph has, their sizes, the sites they touch and their destinations (labelled `site:name` once there are zones), destinations you can't reach from where you stand, nodes with no links, and up to 5 `!link` suggestions (closest pairs of nodes in different pieces, within 6 blocks). |
 | `!undo` (or `!wp undo`) | Undo the last change to the graph (anyone's). |
 | `!redo` | Redo what `!undo` just undid. A new change clears the redo list. |
 | `!nav edit` (or `!nav edit on` / `!nav edit off`) | Toggle edit view: node boxes (yellow, or cyan for destinations), node ids, and all links within 40 blocks. Each time the view is built, the computer prints a line like `edit: 15 nodes in range, 209 elements drawn, viewer at x,y,z`. |
 
 **Who can do what:** anyone can use `!nav <place>`, `!nav off`, `!nav list`, `!nav status`, `!nav help` and `!nav check`. Everything that changes the graph (`!nav record` / `!nav stop`, `!wp`, `!wp remove`, `!dest`, `!dest remove`, `!link`, `!unlink`, `!undo`, `!redo`) and the edit view are for **trusted players** only (the radar's trusted list, see `!trust` below). While nobody is trusted, the first player wearing linked goggles who uses one of these commands becomes trusted. Anyone else gets "Only trusted players can ...". If a player is untrusted while recording, their recording stops (the trail so far is kept).
 
-Reserved words that can't be destination names: record, stop, off, list, help, status, edit, remove, check, player.
+Reserved words that can't be destination names: record, stop, off, list, help, status, edit, remove, check, player. New names can't contain `:` or start with `#`.
 
 **About undo:**
 - The last 20 changes can be undone. They are shared by everyone, so `!undo` undoes the most recent change, whoever made it, and the reply says whose change it was.
@@ -70,7 +70,15 @@ Tips:
 - The top-right card shows the destination, the distance along the route, and a direction cue: `^` ahead, `<` / `>` left/right, `<<` / `>>` hard left/right, `v` behind. If you are more than 15 blocks from the graph, it says "Far from the graph".
 - When the destination is within 100 blocks, a green pole and a label ("Storage - 34m") mark it.
 - Within 3 blocks of the destination you get "Arrived" in chat, and the route disappears.
-- If the graph has no path, NavHUD says so in chat and stops.
+- If the graph has no path from where you are (the destination is at another base, in a piece that isn't linked, or in another dimension), no lines are drawn. The card shows the destination, its site, the straight-line distance and a direction arrow, plus "No graph route" (or "Different dimension: nether"). As soon as there is a path from where you stand, the normal route comes back by itself ("Route to X found" on screen). You still get "Arrived" within 3 blocks.
+
+## Sites (several bases)
+A **site** is a radar base zone (`!base set <radius> <name>`, see Radar below): set each base up once. A node belongs to the zone it is in (by horizontal distance; if zones overlap, the one with the nearest centre). Nodes outside every zone have no site. Nothing about sites is saved in `nav.db`: it is worked out from the zones, so adding, moving or removing a zone never changes or loses a name.
+- Destination names only have to be unique within a site: each base can have its own `storage`.
+- `!nav storage` picks the `storage` in your current site: the zone you stand in, otherwise the site of your nearest node. If there is none there but exactly one elsewhere, it uses that. Otherwise it lists the choices, for example `north:storage, south:storage`.
+- `!nav south:storage` (or `!nav sou:stor`) names the site explicitly. Choices that are still ambiguous (two `storage` without a site, after a zone was removed) are shown as `#12:storage`, which also works as a command. NavHUD mentions such shared names when you change zones.
+- `!dest remove`, `!nav list` (grouped by site) and `!nav check` (labelled by site) follow the same rules.
+- Between bases that aren't linked by the graph you get the direction card (see "While navigating").
 
 ## Navigating to a player
 `!nav player Alex` follows Alex using the player detector (updated about once a second).
@@ -84,7 +92,7 @@ Tips:
 ## Limits (v1)
 - **Everyone sees the same picture.** All goggles linked to this controller show one route: the route of the player who last typed `!nav <place>`. Per-player views need a future mod feature.
 - Lines and labels are hidden by walls and terrain, and the renderer shows nothing beyond about 100 blocks.
-- One graph per computer, in one dimension.
+- One graph per computer. Nodes made while a player detector is attached remember their dimension, so a nether node is never merged with, routed from, or linked by walking to an overworld node at the same coordinates. Older nodes (and nodes made without a detector) match any dimension.
 - **Replies appear on screen first.** Every answer shows at once at the bottom centre of the goggles view for about 6 s, newest 3 lines. Everyone wearing goggles sees these lines, so each one starts with the player's name when more than one person wears goggles.
 - **Chat replies are best effort.** The Chat Box only sends about one message every 2-3 s. NavHUD keeps only your newest reply and drops any reply it couldn't send within 4 s, so chat never shows stale answers but can skip some. The screen always has the latest reply.
 - Sending chat and reading the player detector each make the computer wait for a server tick. They run separately from the display and command handling, so neither slows the HUD or loses commands. If the display ever stalled anyway, it recovers on its own and the computer prints `(no tick for X s, recovered)`.

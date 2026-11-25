@@ -68,7 +68,7 @@ function radarlib.setZone(db, name, x, y, z, r, dim, minR, maxR)
     return false, ("Radius must be %d..%d."):format(minR or 5, maxR or 500)
   end
   name = nav.cleanName(name or "base")
-  if name == "" or #name > 24 then return false, "Bad zone name." end
+  if name == "" or #name > 24 or name:find(":", 1, true) then return false, "Bad zone name (max 24 characters, no ':')." end
   local zone = { name = name, x = x, y = y, z = z, r = r, dim = dim }
   local _, i = radarlib.findZone(db, name)
   if i then db.zones[i] = zone else db.zones[#db.zones + 1] = zone end
