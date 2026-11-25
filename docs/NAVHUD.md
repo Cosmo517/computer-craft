@@ -125,6 +125,7 @@ With an Advanced Peripherals Player Detector attached, NavHUD watches your base 
 | `!radar debug` | Print the detector's raw data on the computer, to check what it returns. | anyone |
 | `!radar help` | One-line radar help. | anyone |
 | `!radar demo` / `!radar demo off` | Demo mode with fake players, for testing alone (see below). | trusted |
+| `!log` / `!log strangers` / `!log clear` | Visit log (see below). | trusted |
 | `!esp on` / `!esp off` / `!esp` | Player outlines near your base. Off at every start; plain `!esp` toggles. | trusted |
 
 **First trusted player:** while nobody is trusted, the first player who wears linked goggles and uses a trusted-only command becomes trusted automatically, and NavHUD says so. Zones and the trusted list are saved in `radar.db`.
@@ -134,6 +135,12 @@ With an Advanced Peripherals Player Detector attached, NavHUD watches your base 
 **Intruder alerts:** when a stranger enters a zone, a message appears on screen and goes to chat (best effort). It doesn't repeat while they stay inside or walk along the edge: they must go more than 3 blocks outside before they count as having left. The same player alerts again at most once a minute. When NavHUD starts, or a zone is created, players already inside get one summary line instead ("Already inside: ...").
 
 **ESP** (`!esp on`): only near a base, meaning you are inside a zone or within 20 blocks of its edge. It draws up to 8 of the nearest players inside that zone, within 100 blocks and in your dimension, never you. Each gets a line from about 1.5 blocks in front of you to their body, and a name tag with the distance. Strangers are red and trusted players green. Walls hide the lines. Away from a base, the panel says "ESP: not near a base".
+
+**Visit log** (`!log`, trusted only): NavHUD records when players enter and leave base zones, with the real date and time, the name, trusted or stranger, and the zone. It uses the same edge rule as the alerts (more than 3 blocks outside counts as leaving), so walking along the edge doesn't fill the log. Logging off inside a zone counts as leaving. The radar viewer (see "Whose view") is never logged. Players already inside when NavHUD starts (or when a zone is made or moved) aren't logged as entering.
+- `!log` shows the newest 3 entries on screen (and in one chat line) and prints the newest 20 on the computer, for example `11-25 18:03 Bob (stranger) entered base`.
+- `!log strangers`: the same, strangers only.
+- `!log clear`: empty the log.
+- The log is saved in `visits.db` (the newest 200 entries). Demo players show up in the log marked `demo` but are never saved.
 
 **Whose view:** the frame is shared, so the radar panel, distances and ESP are drawn for one "viewer": the player who last used a `!radar` or `!esp` command, if they are wearing goggles, otherwise the first wearer.
 

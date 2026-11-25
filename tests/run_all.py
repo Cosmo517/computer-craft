@@ -84,7 +84,7 @@ def setup_scen(name, d):
     if name == "scen10":
         with open(os.path.join(d, "nav.db.bak1"), "w") as f:
             f.write("OLD BACKUP")
-    if name == "scen12":
+    if name in ("scen12", "scen19"):
         with open(os.path.join(d, "radar.db"), "w") as f:
             f.write(RADAR12)
     if name == "scen17":  # HUD defaults must match the baseline's HUD exactly

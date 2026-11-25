@@ -14,6 +14,7 @@ local nav = require "navlib"
 local radar = require "radarlib"
 local sites = require "sitelib"
 local hudcfg = require "hudcfg"
+local visits = require "visitlib"
 
 ---------------------------------------------------------------------------
 -- Tunables (all distances in blocks, colours 0xAARRGGBB)
@@ -85,6 +86,9 @@ local C = {
   -- radar (player detector)
   RADAR_DB_NAME = "radar.db",
   HUD_CFG_NAME = "hud.cfg", -- !hud settings
+  VISITS_DB_NAME = "visits.db", -- visit log (newest 200 entries)
+  LOG_SHOW = 3,           -- !log: entries shown on screen
+  LOG_PRINT = 20,         -- !log: entries printed on the computer
   RADAR_POLL = 1,         -- seconds between detector polls (all online players)
   RADAR_LINES = 6,        -- panel player lines, then "+N more"
   ZONE_MIN = 5,           -- !base set radius limits
@@ -144,6 +148,7 @@ local progDir = (shell and fs.getDir(shell.getRunningProgram())) or ""
 local DB = fs.combine(progDir, C.DB_NAME)
 local RADAR_DB = fs.combine(progDir, C.RADAR_DB_NAME)
 local HUD_CFG = fs.combine(progDir, C.HUD_CFG_NAME)
+local VISITS_DB = fs.combine(progDir, C.VISITS_DB_NAME)
 
 ---------------------------------------------------------------------------
 -- State
@@ -176,6 +181,8 @@ local drawnRadarVersion = -1 -- radarCache.version the panel was last drawn for
 local radarBusy = false      -- the panel lists players / ESP is on: redraw every tick (cues follow your yaw)
 local demo = nil             -- !radar demo: fake players (radarlib.newDemo); never saved
 local hud = hudcfg.new()     -- !hud settings, saved in hud.cfg
+local visitLog = {}          -- visit log entries, oldest first (real ones saved in visits.db)
+local visitState = visits.newState()
 
 -- Colours that !hud color can change (nil setting = the built-in default).
 local function routeRGB() return hud.colors.route or C.ROUTE_RGB end
@@ -267,6 +274,25 @@ local function loadHud()
   if f then f.close() end
   local cfg, warn = hudcfg.deserialize(text)
   return cfg, warn or "loaded hud.cfg"
+end
+
+local function saveVisits()
+  local ok, err = writeSafe(VISITS_DB, visits.serialize(visitLog))
+  if not ok then print("WARNING: visits.db save failed (" .. tostring(err) .. "); old file kept") end
+end
+
+local function loadVisits()
+  if not fs.exists(VISITS_DB) and fs.exists(VISITS_DB .. ".tmp") then fs.move(VISITS_DB .. ".tmp", VISITS_DB) end
+  if not fs.exists(VISITS_DB) then return {}, "no visits.db yet" end
+  local f = fs.open(VISITS_DB, "r")
+  local text = f and f.readAll()
+  if f then f.close() end
+  local log, err = visits.deserialize(text)
+  if log then return log, ("%d visit(s) logged"):format(#log) end
+  local bad = VISITS_DB .. ".bad"
+  if fs.exists(bad) then fs.delete(bad) end
+  fs.move(VISITS_DB, bad)
+  return {}, "visits.db was unreadable (" .. tostring(err) .. "), moved to " .. bad
 end
 
 local function readGraph(path)
@@ -640,7 +666,7 @@ end
 -- Returns a phrase for the refusal, or nil if anyone may use it.
 local TRUSTED_CMDS = { ["!wp"] = "edit the graph", ["!dest"] = "edit the graph", ["!link"] = "edit the graph",
   ["!unlink"] = "edit the graph", ["!undo"] = "undo graph changes", ["!redo"] = "redo graph changes",
-  ["!hud"] = "change the HUD" }
+  ["!hud"] = "change the HUD", ["!log"] = "see the visit log" }
 local function trustNeeded(cmd, rest)
   if TRUSTED_CMDS[cmd] then return TRUSTED_CMDS[cmd] end
   if cmd == "!nav" or cmd == "!navigate" then
@@ -992,6 +1018,7 @@ local function cmdDemo(user, off)
     if not demo then reply(user, "Demo is not running."); return end
     demo = nil
     radar.clearDemoAlerts(alertState)
+    visits.forget(visitState, radar.DEMO_NAMES)
     dirty = true -- next frame drops their panel lines and ESP elements
     reply(user, "Demo off.")
     return
@@ -1003,6 +1030,7 @@ local function cmdDemo(user, off)
   if not zone then reply(user, "Stand inside a base zone first (!base set <radius>)."); return end
   demo = radar.newDemo(radarDb.zones, zone, me.x, me.y, me.z, me.dim or zone.dim, os.clock())
   radar.clearDemoAlerts(alertState)
+  visits.forget(visitState, radar.DEMO_NAMES)
   radarOn = true
   dirty = true
   reply(user, "Demo on: DemoStranger walks in from the nearest edge (alert in ~6 s, then every 75 s), " ..
@@ -1050,6 +1078,34 @@ local function cmdEsp(user, rest)
   reply(user, "ESP " .. (espOn and "on (only near a base zone)." or "off."))
 end
 
+-- !log [strangers|clear]: the visit log (trusted only). Newest LOG_SHOW on
+-- screen (one chat line), LOG_PRINT on the computer.
+local function cmdLog(user, rest)
+  local sub = rest:lower()
+  if sub == "clear" then
+    local n = #visitLog
+    visitLog = {}
+    saveVisits()
+    reply(user, ("Visit log cleared (%d entries)."):format(n))
+    return
+  end
+  if sub ~= "" and sub ~= "strangers" then reply(user, "Usage: !log [strangers|clear]"); return end
+  local strangers = sub == "strangers"
+  local list = visits.latest(visitLog, C.LOG_PRINT, strangers)
+  if #list == 0 then
+    reply(user, strangers and "No strangers logged." or
+      (#radarDb.zones == 0 and "No visits logged (no base zones: !base set)." or "No visits logged yet."))
+    return
+  end
+  print(("---- !log%s (%s): newest first ----"):format(strangers and " strangers" or "", user))
+  for _, e in ipairs(list) do print(visits.format(e)) end
+  local lines = {}
+  for i = 1, math.min(C.LOG_SHOW, #list) do lines[i] = visits.format(list[i]) end
+  local more = #list > C.LOG_SHOW and (" (more on the computer)") or ""
+  reply(user, table.concat(lines, "; ") .. more, lines[1])
+  for i = 2, #lines do addToast(user, lines[i]) end
+end
+
 -- !hud: HUD settings (trusted only), saved in hud.cfg.
 local function cmdHud(user, rest)
   local changed, msg = hudcfg.command(hud, rest)
@@ -1071,6 +1127,7 @@ local COMMANDS = {
   ["!untrust"] = function(user, rest) cmdTrust(user, rest, true) end,
   ["!radar"] = cmdRadar,
   ["!hud"] = cmdHud,
+  ["!log"] = cmdLog,
   ["!esp"] = cmdEsp,
   ["!nav"] = cmdNav,
   ["!navigate"] = cmdNav,
@@ -1509,8 +1566,18 @@ local function radarAlerts(wearers)
   if not demo and (radarCache.version == alertVersion or not radarCache.time) then return end
   alertVersion = radarCache.version
   if #radarDb.zones == 0 then return end
-  local events = radar.alertUpdate(alertState, radarDb, radarPlayers(), os.clock(), C.ZONE_HYST, C.ALERT_COOLDOWN)
+  local seen = radarPlayers()
+  local events = radar.alertUpdate(alertState, radarDb, seen, os.clock(), C.ZONE_HYST, C.ALERT_COOLDOWN)
   local v = radarViewer(wearers)
+  -- visit log (everyone but the viewer)
+  local save = false
+  for _, ev in ipairs(visits.update(visitState, radarDb.zones, seen, C.ZONE_HYST, v and v.name:lower())) do
+    local trusted = ev.p and radar.trustedP(radarDb, ev.p) or radar.isTrusted(radarDb, ev.name)
+    local e = visits.add(visitLog, ev, math.floor(os.epoch("utc") / 1000), trusted)
+    print("VISIT: " .. visits.format(e))
+    if not e.demo then save = true end
+  end
+  if save then saveVisits() end
   for _, e in ipairs(events) do
     local text
     if e.kind == "enter" then text = ("Intruder: %s entered %s"):format(e.name, e.zone)
@@ -1730,8 +1797,9 @@ local function main()
   if loadedOk then rotateBackups() end
   local radarMsg
   radarDb, radarMsg = loadRadar()
-  local hudMsg
+  local hudMsg, visitMsg
   hud, hudMsg = loadHud()
+  visitLog, visitMsg = loadVisits()
   pcall(ar.setLabel, "NavHUD")
   ar.clear()
   ar.update()
@@ -1744,7 +1812,7 @@ local function main()
     radar.trustedCount(radarDb), detector and ("yes (" .. detectorName .. ")") or "no"))
   local wc = 0
   for _ in pairs(getWearers()) do wc = wc + 1 end
-  print("HUD: " .. hudMsg)
+  print("HUD: " .. hudMsg .. "; visit log: " .. visitMsg)
   print("Wearers now: " .. wc .. ". Ctrl+T to stop.")
   parallel.waitForAny(mainLoop, chatLoop, detectorLoop) -- ends when mainLoop sees Ctrl+T
 end
