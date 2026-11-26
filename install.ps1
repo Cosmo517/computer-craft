@@ -8,7 +8,7 @@
   in game (pastebin, a disk, or drag and drop onto the computer).
 
   All files land in the computer's root, entry point last, so a reboot during
-  the copy never runs it without its modules.
+  the copy never runs it without its modules. -WhatIf lists what would be copied or updated.
     hub          notify.lua, ButtonManager.lua, hublib.lua, startup.lua, status_hub.lua
     smelter      notify.lua, hubsend.lua, smelter.cfg (only if missing), startup.lua, super_smelter.lua
     wool         notify.lua, ButtonManager.lua, hubsend.lua, startup.lua, wool_farm.lua
@@ -16,7 +16,7 @@
     hubsend      notify.lua, hubsend.lua
 
   Identical files are skipped. Changed files are first backed up to
-  install-backups\<timestamp>-<program>\ in this folder. Data files are never
+  install-backups\<timestamp>-<program>-<computer folder>\ in this folder (a new folder for every run). Data files are never
   written (hub_state*, ui_state.dat, smelter.cfg if present, smelter_*,
   smelter.log*, chest_wool_data*, activity_log.dat*, player_data.txt,
   marks.txt, basehub.cfg*, nav.db*, radar.db*, hud.cfg*, visits.db*); they are
@@ -90,12 +90,16 @@ function Get-DataHashes {
   $h = @{}
   Get-ChildItem -LiteralPath $ComputerDir -Force | Where-Object { Test-DataFile $_.Name } | ForEach-Object {
     if ($_.PSIsContainer) { $h[$_.Name] = 'folder' }
-    else { $h[$_.Name] = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash }
+    else { $h[$_.Name] = Get-Hash $_.FullName }
   }
   return $h
 }
 
-function Get-Hash([string]$path) { return (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash }
+# .NET directly: Get-FileHash returns nothing while -WhatIf is in effect (PowerShell 5.1).
+function Get-Hash([string]$path) {
+  $s = [IO.File]::OpenRead($path)
+  try { return [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($s)) } finally { $s.Close() }
+}
 
 # Check every source before copying anything.
 $items = @()
@@ -110,16 +114,29 @@ foreach ($p in $plans[$Program]) {
   $items += [pscustomobject]@{ Src = $src; Rel = $p.Src; Name = $name; Kind = $kind; Exists = $exists }
 }
 if ($missing.Count -gt 0) { throw "Source files missing, nothing copied: $($missing -join ', ')" }
+foreach ($it in $items) {
+  if (Test-Path -LiteralPath (Join-Path $ComputerDir $it.Name) -PathType Container) {
+    throw "A folder named $($it.Name) is in the way in the computer; nothing copied"
+  }
+}
 
 $before = Get-DataHashes
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
-$backupDir = Join-Path $repo "install-backups\$stamp-$Program"
-$backupRel = "install-backups\$stamp-$Program"
+# One backup folder per run, named after the program and the computer folder,
+# never shared with another run (even in the same second).
+$leaf = (Split-Path -Leaf $ComputerDir) -replace '[^\w.-]', '_'
+$backupDir = $null; $backupRel = $null
 $copied = 0; $skipped = 0; $backedUp = 0; $createdCfg = $null
 
 function Backup-File([string]$dest, [string]$name) {
-  if (-not (Test-Path -LiteralPath $backupDir)) { New-Item -ItemType Directory -Path $backupDir | Out-Null }
-  Copy-Item -LiteralPath $dest -Destination (Join-Path $backupDir $name)
+  if (-not $script:backupDir) {
+    $base = "install-backups\$stamp-$Program-$leaf"; $rel = $base; $i = 1
+    while (Test-Path -LiteralPath (Join-Path $repo $rel)) { $i++; $rel = "$base-$i" }
+    $script:backupRel = $rel
+    $script:backupDir = Join-Path $repo $rel
+    New-Item -ItemType Directory -Path $script:backupDir -Force | Out-Null
+  }
+  Copy-Item -LiteralPath $dest -Destination (Join-Path $script:backupDir $name)
   $script:backedUp++
 }
 
@@ -148,12 +165,12 @@ foreach ($it in $items) {
         Write-Warning $w; continue
       }
     }
-    if ($PSCmdlet.ShouldProcess($dest, "Back up to $backupDir and overwrite with $($it.Src)")) {
+    if ($PSCmdlet.ShouldProcess($dest, "Back up to install-backups and overwrite with $($it.Src)")) {
       Backup-File $dest $it.Name
       Copy-Item -LiteralPath $it.Src -Destination $dest -Force
       Write-Host "updated  $($it.Name)  (old copy in $backupRel)"
       $copied++
-    }
+    } else { Write-Host "would update $($it.Name) (old copy backed up first)" }
   } elseif (Test-Path -LiteralPath $dest) {
     throw "A folder is in the way: $dest"
   } else {
@@ -162,7 +179,7 @@ foreach ($it in $items) {
       Write-Host "new      $($it.Name)"
       $copied++
       if ($it.Kind -eq 'cfg') { $createdCfg = $it.Name }
-    }
+    } else { Write-Host "would copy $($it.Name)" }
   }
 }
 

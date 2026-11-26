@@ -1,0 +1,170 @@
+# Playtest 1 rulings (spec revision 4): A21 and the new A16 checks (D5a, D7a, D7b, D10a), D9a.
+start
+
+# A21 / D2a: a one-shot script sending three warns in a row: all three arrive
+sender job 3
+warn job "Step 1 failed"
+warn job "Step 2 failed"
+warn job "Step 3 failed"
+wait 1
+expect "Step 1 failed"
+expect "Step 2 failed"
+expect "Step 3 failed"
+# A21 / D3: a one-shot (hubsend-only) source is not counted
+sender hubsend 9
+warn hubsend "Test" "Hello"
+wait 1
+expect "sources 0/0"
+
+# A21 / D1: 32 info then one crit from one source within a minute: the crit is Active
+sender flood 11
+info flood "i01"
+info flood "i02"
+info flood "i03"
+info flood "i04"
+info flood "i05"
+info flood "i06"
+info flood "i07"
+info flood "i08"
+info flood "i09"
+info flood "i10"
+info flood "i11"
+info flood "i12"
+info flood "i13"
+info flood "i14"
+info flood "i15"
+info flood "i16"
+info flood "i17"
+info flood "i18"
+info flood "i19"
+info flood "i20"
+info flood "i21"
+info flood "i22"
+info flood "i23"
+info flood "i24"
+info flood "i25"
+info flood "i26"
+info flood "i27"
+info flood "i28"
+info flood "i29"
+info flood "i30"
+info flood "i31"
+info flood "i32"
+crit flood "CRIT AFTER FLOOD"
+wait 1
+expectrow 5 "CRIT AFTER FLOOD"
+
+# A21 / D9a: a wrong-key message logs one terminal line, at most one per 30 s
+sender forger 12 wrongkey
+crit forger "Forged"
+crit forger "Forged again"
+wait 1
+expectlogcount "ignored: wrong key from computer 12" 1
+expectterm "(forger)"
+expectnot "Forged"
+wait 30
+crit forger "Forged later"
+wait 1
+expectlogcount "ignored: wrong key from computer 12" 2
+
+# A21 / D6b: a forgotten running source's condition returns unacked
+sender wool 14 loop
+wait 2
+raise wool storage crit "Wool storage full"
+wait 2
+tap "Wool storage full"
+tap "Ack"
+expect "ACK"
+tap "Sources"
+tap "wool"
+tap "Forget" 2
+tap "Confirm"
+expectnot "wool             #14"
+wait 12
+tap "Active"
+expect "Wool storage full"
+expectnot "Wool storage full                                       ACK"
+expectfg "CRIT wool" red
+expecthud 3 3 "wool: Wool storage full"
+
+# D7a: Ack All only in Active; elsewhere grey and does nothing
+tap "History"
+expectfg "Ack All" gray
+tap "Ack All"
+expectnot "Confirm"
+tap "Active"
+expectfg "Ack All" white
+
+# D7b: Ack All needs Confirm within 5 s; any other tap or a view change cancels
+tap "Ack All"
+expect "Confirm"
+wait 6
+expectnot "Confirm"
+expect "Wool storage full"
+tap "Ack All"
+tap "Page Down"
+expectnot "Confirm"
+tap "Ack All"
+tap "History"
+expectnot "Confirm"
+tap "Active"
+tap "Ack All"
+tap "Confirm"
+# conditions stay Active after Ack All
+expect "CRIT 1  WARN 0"
+expectnot "Step 1 failed"
+# Forget: Confirm too, and a tap elsewhere cancels it
+tap "Sources"
+tap "job"
+tap "Forget" 2
+expect "Confirm"
+tap "flood"
+expectnot "Confirm"
+expect "job              #3"
+
+# D5a: Ack only acts on a selection whose row is on the current page
+tap "Active"
+loop wool off
+wait 1
+crit hubsend "c01"
+crit hubsend "c02"
+crit hubsend "c03"
+crit hubsend "c04"
+crit hubsend "c05"
+crit hubsend "c06"
+crit hubsend "c07"
+crit hubsend "c08"
+crit hubsend "c09"
+crit hubsend "c10"
+crit hubsend "c11"
+crit hubsend "c12"
+crit hubsend "c13"
+crit hubsend "c14"
+crit hubsend "c15"
+crit hubsend "c16"
+crit hubsend "c17"
+crit hubsend "c18"
+crit hubsend "c19"
+crit hubsend "c20"
+wait 1
+tap "c20"
+expect "Severity: CRIT"
+tap "Page Down"
+expectnot "hubsend          c20"
+tap "Ack"
+tap "Page Up"
+expectrow 6 "c20"
+expectnot "c20                                                 ACK"
+tap "Ack"
+# acked: the event leaves Active (20 rows left, so no scroll bar)
+expectnot "hubsend          c20"
+expectrow 5 "c19"
+
+# D10a: a stale unacked crit stays red and ends in STALE
+raise wool jam crit "Wool jam"
+wait 1
+restart
+expect "Wool jam"
+expect "STALE"
+expectfg "Wool jam" red
+expectnoerrors

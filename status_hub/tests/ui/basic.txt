@@ -20,7 +20,8 @@ wait 1
 expect "WARN hubsend          Test"
 expectfg "WARN hubsend" orange
 expectbg 1 orange
-expect "CRIT 0  WARN 1   sources 0/1"
+# D3: a one-shot (not monitored) source is not counted
+expect "CRIT 0  WARN 1   sources 0/0"
 crit hubsend "Second" "Boom"
 # a one-shot sender sends at most once per second: space the calls out
 wait 2
@@ -56,7 +57,11 @@ expectfg "CRIT hubsend" red
 
 # Ack All
 tap "Active"
+# D7b: Ack All needs a second tap on Confirm
 tap "Ack All"
+expect "Confirm"
+expect "CRIT 1"
+tap "Confirm"
 expect "Nothing active."
 expect "CRIT 0  WARN 0"
 expectbg 1 green
@@ -71,6 +76,8 @@ expect "Forget"
 tap "hubsend"
 expect "Source: hubsend (computer 9)"
 tap "Forget" 2
+expect "hubsend          #9"
+tap "Confirm"
 expectnot "hubsend          #9"
 expect "sources 0/0"
 tap "History"

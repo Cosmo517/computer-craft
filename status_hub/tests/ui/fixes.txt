@@ -1,0 +1,108 @@
+# Regression tests for playtest 1 bugs (B2-B10). See docs/playtests/base-status-hub-phase1.md.
+
+# B3: last heard is saved even when only heartbeats arrived, and kept over a restart
+start
+sender h 8 loop
+wait 150
+stop
+loop h off
+start
+tap "Sources"
+expect "h                #8     waiting        last 00:02"
+stop
+
+# B5: a broken basehub.cfg is reported as broken, not as missing
+cfg "channel = 4300, key = [[secret]]"
+start
+expectterm "is not a { ... } table"
+expectnot "basehub.cfg not found"
+stop
+cfg "{ channel = [[4300]], Key = [[secret]] }"
+start
+expectterm "channel must be a whole number"
+expectterm "unknown setting Key"
+stop
+cfg "{ channel = 4210, key = [[test]] }"
+
+# B7: the too-small message wraps on a 1x1 monitor
+detach monitor
+start
+# B4: terminal lines wrap instead of being cut; flags have their own line
+expectterm "4x3 or larger"
+monitor 15 10 left
+expect "Monitor too"
+expect "need 4x3"
+detach monitor
+monitor 79 38
+detach modem
+wait 1
+expectterm "Flags: NO MODEM"
+modem back
+wait 1
+
+# B10: a resize to the same size redraws the screen
+sender a 2
+warn a "Still here" "y"
+wait 1
+resize 79 38
+wait 2
+expect "Still here"
+expect "BASE STATUS"
+
+# B2: the 1 s timer event is lost; the next event brings the hub back
+sender m 4 loop
+wait 12
+droptimer
+loop m off
+sender o 6
+warn o "after timer lost" "x"
+wait 60
+expect "m offline"
+expecthudrecent 5
+wait 7200
+expecthudrecent 5
+expectfile hub_state
+# ... and with 300 junk messages at once (more than the 256-event queue)
+flood 300
+wait 3
+expecthudrecent 5
+expectstate running
+
+# D4 guard: the game is paused 5 minutes (clock jumps, nothing fires): no false offline
+sender p 7 loop
+wait 12
+pause 300
+wait 3
+expectnot "p offline"
+expectterm "offline timers restarted"
+loop p off
+wait 50
+expect "p offline"
+
+
+# B9: a redraw error does not freeze the monitor or stop the HUD message
+monerror on
+crit o "While broken" "z"
+wait 6
+expecthudrecent 5
+monerror off
+wait 2
+expect "While broken"
+tap "While broken"
+expect "z"
+expectstate running
+
+# B9: a saved state with a wrong field type goes to hub_state.bad (it used to crash at start)
+stop
+put hub_state { v = 1, nextId = 2, records = { { id = 1, kind = "event", skey = "1:a", src = "a", cid = 1, sev = "crit", title = "T", detail = {}, first = 0, last = 0, order = 0, raised = 0, count = 1 } }, sources = {} }
+start
+expectstate running
+expectfile hub_state.bad
+expect "No sources heard"
+stop
+put hub_state { v = 1, nextId = 2, records = { { id = 1, kind = "cond", key = "k", skey = "1:a", src = "a", cid = 1, sev = "crit", title = "T", detail = "", cleared = "x", first = 0, last = 0, order = 0, raised = 0, count = 1 } }, sources = {} }
+start
+expectstate running
+expect "No sources heard"
+# (the monerror section above logs errors on purpose, so only check it kept running)
+expectstate running

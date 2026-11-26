@@ -16,8 +16,8 @@ anything yet (phase 2), and NavHUD does not show alerts yet.
 | `status_hub.lua` | the hub program (monitor UI, modem, saving) |
 | `hublib.lua` | the hub's rules, no peripherals |
 | `startup.lua` | starts the hub when the computer boots; restarts it 5 s after a crash |
-| `hubsend.lua` | test tool: `hubsend warn "Title" "Detail"` |
-| `../libs/notify.lua` | the library every sender uses (and the hub, for the config) |
+| `hubsend.lua` | test tool: `hubsend warn "Title" "Detail"` (quotes around anything with spaces) |
+| `../libs/notify.lua` | the library every sender uses (and the hub, for the config). A one-shot script that never calls `notify.loop`/`tick` has every notification sent at once |
 | `../libs/ButtonManager.lua` | the UI library (shared with the wool farm) |
 
 ## Hardware
@@ -74,9 +74,15 @@ first; that makes it.
   (`hub_state*`, `basehub.cfg`, ...) are never written.
 - An existing, different `startup.lua` is kept; add `-ReplaceStartup` to back
   it up and replace it.
-- `-Program smelter`, `wool` and `player_info` also work now; they copy
-  `notify.lua` and `hubsend.lua` beside the unchanged programs (no startup
-  files yet) and say "sends no notifications yet".
+- `-Program smelter`, `wool` and `player_info` also work now. They copy
+  `notify.lua`, `hubsend.lua` and the program itself from this folder (a
+  program you edited on the computer is backed up, then replaced), with no
+  startup files yet, and say "sends no notifications yet".
+- `-WhatIf` lists each file it would copy (`would copy`) or update
+  (`would update`) and changes nothing. If Windows refuses to run the script,
+  start PowerShell with `powershell -ExecutionPolicy Bypass` first.
+- Every install that replaces files gets its own backup folder,
+  `install-backups\<date>-<time>-<program>-<computer id>`.
 
 ## Start and stop
 
@@ -85,19 +91,32 @@ first; that makes it.
 - **Ctrl+T** (hold) stops it and returns to the shell; it does not restart.
 - If it crashes it prints `status_hub stopped with an error. Restarting in 5 s
   (Ctrl+T to cancel).` and starts again.
-- The computer's own screen shows the channel, key state, monitor, modem, the
-  header line and the last messages (handy when there is no monitor).
+- The computer's own screen shows the channel, key state, config problems,
+  monitor, modem, the counts, the header flags and the hub's own log (start-up,
+  devices, save errors, `ignored: wrong key from computer <id> (<name>)` at
+  most every 30 s). It does not list notifications; those are on the monitor.
 
 ## Using the monitor
 
-- Row 1: `BASE STATUS  CRIT n  WARN n  sources online/known` and flags
-  (`No sources heard`, `All clear`, `NO KEY`, `NO MODEM`, `DISK`, `SOURCES FULL`).
+- Row 1: `BASE STATUS  CRIT n  WARN n  sources online/monitored` and flags
+  (`DISK`, `NO MODEM`, `SOURCES FULL`, `NO KEY`, `No sources heard`, `All clear`).
+  Only programs that keep running (`notify.loop`/`tick`) are counted in
+  `sources`; one-shot senders such as `hubsend` are listed in Sources as
+  "not monitored" but not counted.
   Red if anything critical is Active, orange for warnings (acked or not), green
   for all clear, grey before anything has been heard.
 - **Active / History / Sources** switch the list. Tap a row for its details.
-- **Ack** (Forget in Sources), **Ack All**, **Page Up**, **Page Down**.
+- **Ack** acts on the selected row, only while that row is on the screen.
   Acked events leave Active; acked conditions stay, greyed, until they clear.
-  Forget removes a source until it sends again.
+- **Ack All** works only in Active (grey elsewhere) and needs a second tap: it
+  turns into **Confirm**; tap that within 5 s. Any other tap cancels it.
+- **Forget** (the Ack button in Sources) also needs **Confirm**. It removes a
+  source until it sends again; a condition it was showing comes back as a new,
+  unacked alert if the program still reports it.
+- `STALE` means the hub has not heard that source since it restarted, or the
+  source is offline. A stale row keeps its colour unless acked (`ACK STALE`).
+- A condition raised by a script that never calls `notify.loop` or
+  `notify.tick` never clears; remove it with Forget on its source.
 
 ## Checking it works in game (phase 1)
 
@@ -107,14 +126,18 @@ first; that makes it.
    `WARN hubsend  Test` row appears and the header turns orange. Tap it: the
    detail shows `Hello`.
 3. `hubsend crit "Boom"`: header red, crit sorted first. Tap a row, **Ack**: it
-   leaves Active. **Ack All**: header green `All clear`. **History** still has both.
-4. **Sources**: `hubsend  #<id>  not monitored`. Tap it, **Forget**: it is gone.
-5. Send about 25 `hubsend info` / `warn` messages (one per second or slower),
-   then use **Page Down** / **Page Up**; a selected row stays selected while
-   new messages arrive.
+   leaves Active. **Ack All**, then **Confirm**: header green `All clear`. **History** still has both.
+4. **Sources**: `hubsend  #<id>  not monitored` (and `sources 0/0` in the header).
+   Tap it, **Forget**, **Confirm**: it is gone.
+5. Send at least 21 `hubsend warn` messages with different titles (the same
+   title merges into one row, and `info` never shows in Active), then use
+   **Page Down** / **Page Up**; a selected row stays selected while new
+   messages arrive. Select a row, page away from it and tap **Ack**: nothing
+   happens until its row is back on the screen.
 6. Ctrl+T the hub, start it again: the records and acks are still there.
 7. Wrong key: change `key` in `basehub.cfg` on the hubsend computer and send:
-   nothing appears. Put it back.
+   nothing appears on the monitor, and the hub computer's screen shows
+   `ignored: wrong key from computer <id> (hubsend)`. Put it back.
 8. Auto-start: reboot the hub computer, it starts. Ctrl+T once: back at the
    shell. To see the crash restart: `mv hublib.lua hublib.bak`, reboot, see
    the restart message every 5 s, press Ctrl+T during the countdown (back at the
@@ -186,4 +209,8 @@ term                           # the hub computer's own screen
 ```
 
 `help` lists every command, including `expect ...` checks used by the scripts
-in `status_hub\tests\ui\`.
+in `status_hub\tests\ui\`, and fault injection: `pause <s>` (game paused: the
+clock jumps, nothing fires), `droptimer` (the hub's next timer is lost, as when
+256 events are queued), `flood <n>` (n junk messages at once; the mock queue
+drops past 256 like CC), `put <file> <text>` (plant a state or config file),
+`failwrites on`, `monerror on` (monitor writes fail).

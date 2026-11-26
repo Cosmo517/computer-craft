@@ -3,7 +3,7 @@
 usage:  python status_hub/tests/run.py [name ...]     (default: all)
         python status_hub/tests/run.py -v hublib_test (print full output)
 
-names: notify_test hublib_test buttonmanager_test startup_test ui_<script> install
+names: notify_test hublib_test hubsend_test buttonmanager_test startup_test ui_<script> install
 
 * Uses lupa (real Lua 5.1 / LuaJIT). If the current Python has no lupa, it
   re-runs itself with navhud/.venv (create that with navhud/tests/run_all.py).
@@ -99,7 +99,7 @@ def main():
     ensure_lupa()
     args = [a for a in sys.argv[1:] if a != "-v"]
     verbose = "-v" in sys.argv[1:]
-    names = args or (["notify_test", "hublib_test", "buttonmanager_test", "startup_test"] + ui_names() + ["install"])
+    names = args or (["notify_test", "hublib_test", "hubsend_test", "buttonmanager_test", "startup_test"] + ui_names() + ["install"])
     runs = []
     for name in names:  # every Lua test runs under LuaJIT (like Cobalt) and plain Lua 5.1
         runs += [(name, None)] if name == "install" else [(name, "luajit"), (name, "lua51")]

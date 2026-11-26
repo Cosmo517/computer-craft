@@ -1,0 +1,58 @@
+# B6: with many header flags, DISK (the most important) is never cut off
+cfg "{ channel = 4210, key = [[]] }"
+start
+sender s1 1
+crit s1 "Down 1"
+sender s2 2
+crit s2 "Down 2"
+sender s3 3
+crit s3 "Down 3"
+sender s4 4
+crit s4 "Down 4"
+sender s5 5
+crit s5 "Down 5"
+sender s6 6
+crit s6 "Down 6"
+sender s7 7
+crit s7 "Down 7"
+sender s8 8
+crit s8 "Down 8"
+sender s9 9
+crit s9 "Down 9"
+sender s10 10
+crit s10 "Down 10"
+sender s11 11
+crit s11 "Down 11"
+sender s12 12
+crit s12 "Down 12"
+sender s13 13
+crit s13 "Down 13"
+sender s14 14
+crit s14 "Down 14"
+sender s15 15
+crit s15 "Down 15"
+sender s16 16
+crit s16 "Down 16"
+sender s17 17
+crit s17 "Down 17"
+sender s18 18
+crit s18 "Down 18"
+sender s19 19
+crit s19 "Down 19"
+sender s20 20
+crit s20 "Down 20"
+sender s21 21
+crit s21 "From the 21st"
+wait 1
+failwrites on
+detach modem
+tap "Down 1"
+tap "Ack"
+wait 6
+expectrow 1 "DISK  NO MODEM  SOURCES FULL  NO KEY"
+expectrow 1 "CRIT 19"
+expectbg 1 red
+failwrites off
+wait 6
+expectnot "DISK"
+expectnoerrors

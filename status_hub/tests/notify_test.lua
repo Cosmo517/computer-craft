@@ -27,21 +27,39 @@ end
 do
     local S = SIM.newSender({ cfg = CFG })
     S.notify.setup("t")
+    S.notify.tick() -- like loop: from now on the 1 s gap applies
+    SIM.now = SIM.now + 1500
     S.notify.info("a")
     SIM.now = SIM.now + 500
     S.notify.warn("b")
-    check("second change within 1 s is held", #S.sent == 1)
+    check("second change within 1 s is held", #S.sent == 2)
     SIM.now = SIM.now + 499
     S.notify.tick()
-    check("still held at 999 ms", #S.sent == 1)
+    check("still held at 999 ms", #S.sent == 2)
     SIM.now = SIM.now + 1
     S.notify.tick()
-    check("sent at 1000 ms with both events", #S.sent == 2 and #S.last().events == 2)
+    check("sent at 1000 ms with both events", #S.sent == 3 and #S.last().events == 2)
     SIM.now = SIM.now + 100
     S.notify.crit("c")
-    check("crit ignores the gap", #S.sent == 3 and S.last().events[3].sev == "crit")
+    check("crit ignores the gap", #S.sent == 4 and S.last().events[3].sev == "crit")
     check("hb = 10 after tick", S.last().hb == 10)
-    check("n counts up", S.last().n == 3)
+    check("n counts up", S.last().n == 4)
+end
+
+-- D2a: before loop/tick every change is sent at once ----------------------------------------
+do
+    local S = SIM.newSender({ cfg = CFG })
+    S.notify.setup("job")
+    S.notify.warn("Step 1 failed")
+    S.notify.warn("Step 2 failed")
+    S.notify.info("done")
+    check("D2a: one-shot script: three events in the same ms make three sends", #S.sent == 3
+        and #S.last().events == 3 and S.last().events[3].title == "done")
+    S.notify.raise("k", "warn", "One-shot condition")
+    check("D2a: a raise before loop/tick is sent at once too", #S.sent == 4 and S.last().conds.k ~= nil)
+    S.notify.clear("k")
+    SIM.now = SIM.now + 60000
+    check("D2b: without loop/tick a clear is never sent", #S.sent == 4)
 end
 
 -- heartbeat --------------------------------------------------------------------------------
@@ -176,19 +194,26 @@ do
         return S.notify.config(), S
     end
     local c = cfgOf(nil)
-    check("missing file: defaults, found = false", c.channel == 4210 and c.key == "" and c.found == false)
+    check("missing file: defaults, found = false, no problem", c.channel == 4210 and c.key == "" and c.found == false and c.problem == nil)
     c = cfgOf("{{{ garbage")
-    check("garbage file: defaults", c.channel == 4210 and c.key == "" and c.found == false)
+    check("B5: garbage file: defaults, found, problem reported", c.channel == 4210 and c.key == "" and c.found == true
+        and c.problem and c.problem:find("braces", 1, true), c.problem)
+    c = cfgOf("channel = 4300, key = [[secret]]")
+    check("B5: braces forgotten: found, not a table", c.found and c.problem and c.problem:find("not a", 1, true) and c.channel == 4210)
     c = cfgOf('{ channel = 70000, key = 5 }')
     check("out of range channel and non-string key: defaults", c.channel == 4210 and c.key == "" and c.found == true)
+    check("B5: both problems named", c.problem and c.problem:find("channel must be", 1, true) and c.problem:find("key must be", 1, true), c.problem)
+    c = cfgOf("{ channel = [[4300]], Key = [[secret]] }")
+    check("B5: string channel and misspelt Key reported", c.channel == 4210 and c.key == "" and c.problem
+        and c.problem:find("channel must be", 1, true) and c.problem:find("unknown setting Key", 1, true), c.problem)
     c = cfgOf('{ channel = 12.5 }')
     check("fractional channel: default", c.channel == 4210)
     c = cfgOf('{ channel = -1 }')
     check("negative channel: default", c.channel == 4210)
     c = cfgOf('{ channel = 65534, key = "abc" }')
-    check("valid config read", c.channel == 65534 and c.key == "abc" and c.found)
+    check("valid config read, no problem", c.channel == 65534 and c.key == "abc" and c.found and c.problem == nil)
     c = cfgOf('"just a string"')
-    check("non-table file: defaults", c.channel == 4210 and not c.found)
+    check("non-table file: defaults, problem", c.channel == 4210 and c.found and c.problem ~= nil)
     local _, S = cfgOf(nil)
     S.fsData.files["sub/basehub.cfg"] = '{ channel = 99, key = "z" }'
     c = S.notify.config("sub")
@@ -217,25 +242,63 @@ do
     local ok, r = coroutine.resume(co)
     check("API calls never yield", ok and r == "done" and coroutine.status(co) == "dead")
 
-    local sleeps = 0
-    local L = SIM.newSender({ cfg = CFG, sides = {}, sleep = function(s)
-        sleeps = sleeps + 1
-        SIM.now = SIM.now + s * 1000
-        if sleeps >= 25 then error("Terminated", 0) end
-    end })
+    -- a tiny event queue for loop(): timers fire after their delay unless dropped
+    local function eventSource(opt)
+        local timers, nextId, pulls = {}, 0, 0
+        local q = {}
+        local src = {}
+        function src.startTimer(d) nextId = nextId + 1; timers[#timers + 1] = { id = nextId, at = SIM.now + d * 1000 }; return nextId end
+        function src.pullEvent()
+            pulls = pulls + 1
+            if pulls > opt.maxPulls then error("Terminated", 0) end
+            if #q > 0 then return unpack(table.remove(q, 1)) end
+            table.sort(timers, function(a, b) return a.at < b.at end)
+            local t = table.remove(timers, 1)
+            if not t then -- nothing pending: only other events (if any) can wake the loop
+                if opt.other then SIM.now = SIM.now + opt.other; return "modem_message" end
+                error("Terminated", 0)
+            end
+            if t.at > SIM.now then SIM.now = t.at end
+            if opt.drop and opt.drop(t) then return src.pullEvent() end
+            return "timer", t.id
+        end
+        function src.push(...) q[#q + 1] = { ... } end
+        src.pulls = function() return pulls end
+        return src
+    end
+
+    local E = eventSource({ maxPulls = 25 })
+    local L = SIM.newSender({ cfg = CFG, sides = {}, startTimer = E.startTimer, pullEvent = E.pullEvent })
     L.notify.setup("t")
     local ok2, err = pcall(L.notify.loop)
-    check("loop with no modem never returns; Terminated propagates", not ok2 and err == "Terminated" and sleeps == 25)
+    check("loop with no modem never returns; Terminated propagates", not ok2 and err == "Terminated" and E.pulls() == 26)
 
-    local L2
-    L2 = SIM.newSender({ cfg = CFG, sleep = function(s)
-        SIM.now = SIM.now + s * 1000
-        if #L2.sent >= 3 then error("Terminated", 0) end
-    end })
+    local E2 = eventSource({ maxPulls = 21 })
+    local L2 = SIM.newSender({ cfg = CFG, startTimer = E2.startTimer, pullEvent = E2.pullEvent })
     L2.notify.setup("t")
+    local t0 = SIM.now
     pcall(L2.notify.loop)
     check("loop sends heartbeats with hb = 10", #L2.sent == 3 and L2.sent[3].msg.hb == 10
-        and L2.sent[3].t - L2.sent[2].t == 10000)
+        and L2.sent[2].t - L2.sent[1].t == 10000 and L2.sent[1].t == t0)
+
+    -- B2: the loop's timer event is lost (CC drops events past 256 queued); any later event recovers it
+    local dropped = 0
+    local E3 = eventSource({ maxPulls = 200, other = 500, drop = function() dropped = dropped + 1; return dropped == 3 end })
+    local L3 = SIM.newSender({ cfg = CFG, startTimer = E3.startTimer, pullEvent = E3.pullEvent })
+    L3.notify.setup("t")
+    local t3 = SIM.now
+    pcall(L3.notify.loop)
+    check("B2: after a lost timer event, other events keep the heartbeat going",
+        #L3.sent >= 8 and L3.sent[#L3.sent].t - t3 >= 70000, #L3.sent .. " sends over " .. (SIM.now - t3) .. " ms")
+    local E4 = eventSource({ maxPulls = 400, other = 300 })
+    local L4 = SIM.newSender({ cfg = CFG, startTimer = E4.startTimer, pullEvent = E4.pullEvent })
+    L4.notify.setup("t")
+    for _ = 1, 50 do E4.push("modem_message") end
+    local t4 = SIM.now
+    pcall(L4.notify.loop)
+    local gaps = true
+    for i = 2, #L4.sent do if L4.sent[i].t - L4.sent[i - 1].t < 10000 then gaps = false end end
+    check("B2: a flood of other events does not make it send more than its heartbeat", gaps and #L4.sent >= 2)
 end
 
 -- the stub include -----------------------------------------------------------------------------------------

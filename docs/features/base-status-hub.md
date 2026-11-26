@@ -1,6 +1,6 @@
 # Feature: Base Status Hub (v1)
 
-Revision 3: revision 2 (after `docs/reviews/base-status-hub-review.md`), default assumptions approved by the user, plus auto-start (14), an install script (15), one shear refill rule and a two-phase build order. Paths are relative to the `computercraft` project root. NavHUD is described as of commit `e50d93b` (start from that or later, with a clean tree) and cited by function name. Line numbers are for the other programs.
+Revision 3: revision 2 (after `docs/reviews/base-status-hub-review.md`), default assumptions approved by the user, plus auto-start (14), an install script (15), one shear refill rule and a two-phase build order. Revision 4: playtest 1 rulings (`docs/reviews/base-status-hub-playtest1-rulings.md`). Paths are relative to the `computercraft` project root. NavHUD is described as of commit `e50d93b` (start from that or later, with a clean tree) and cited by function name. Line numbers are for the other programs.
 
 ## 1. Purpose
 Any program in the base can post a notification in one line. A hub computer collects them, shows a list with details on a monitor, and shows unacknowledged warnings and critical alerts on NavHUD goggles.
@@ -30,6 +30,7 @@ Modems: **ender** (default; any distance and dimension), wireless (range limited
 `basehub.cfg` beside each program, in `textutils` form: `{ channel = 4210, key = "change-me" }`. `channel` must be a whole number 0-65534; the hub sends to NavHUD on `channel + 1`. A missing or invalid file or field means 4210 and `""`; loading never raises. The hub header shows `NO KEY` when the key is empty.
 
 - Receivers drop messages with the wrong tag, version or key, type-check every field, strip non-printable characters and truncate strings. Junk must never crash anything. Nothing received triggers an action.
+- The hub logs a dropped wrong-key `basehub` message on its terminal as `ignored: wrong key from computer <cid> (<src>)` (both sanitised; `?` if missing or invalid), at most one such line per 30 s.
 - **Limits:** on wireless or ender modems the key is plain text. A player who finds the channel can read all notifications and, with the key seen there, forge alerts and clears. The key and channel only stop accidents and casual snooping; computer IDs prove nothing. A separate wired cable requires physical access instead.
 
 ## 3. Sender library: `libs/notify.lua`
@@ -80,7 +81,7 @@ Senders have one message, a full snapshot, sent on change and every 10 s:
   events = { { seq = 7, sev = "warn", title = "...", detail = "...", age = 3, hud = true } } }
 ```
 
-Sender: keeps the last 8 events (max 10 min) in every snapshot. Sends new events, new or removed conditions and severity/title changes at once, at most once per 1 s (`crit` ignores the gap); detail-only changes wait for the heartbeat. `clear` is held 10 s and cancelled by `raise`. An 11th condition key is ignored. Conditions need `loop`/`tick`; one-shot scripts send events only.
+Sender: keeps the last 8 events (max 10 min) in every snapshot. Sends new events, new or removed conditions and severity/title changes at once, at most once per 1 s (`crit` ignores the gap; so does every event until `loop`/`tick` is first called, so one-shot scripts never lose events to the gap); detail-only changes wait for the heartbeat. `clear` is held 10 s and cancelled by `raise`. An 11th condition key is ignored. Conditions need `loop`/`tick`; one-shot scripts send events only (a condition raised by one never clears; only Forget removes it; README must say so).
 
 ### 4.1 Hub rules
 A source is `cid` + `src`. A **record** is one event or condition occurrence. Its **order time** is when it was last raised, reopened, escalated or (events) repeated; a heartbeat does not change it. "Newest" means latest order time.
@@ -90,14 +91,14 @@ A source is `cid` + `src`. A **record** is one event or condition occurrence. It
 | Duplicate snapshot | Ignore `n` <= last `n` for the same `boot` |
 | Events | Accept `seq` greater than the last for that boot |
 | Repeated event | Event records only, never a condition with the same title. Merge into the newest event record with the same source, severity and title if it is Active or was last seen under 2 min ago: count up, update detail and time. A repeated warn/crit **removes the ack**. Titles must be stable; variable text goes in detail |
-| Condition re-raised within 2 min of clearing | Reopen the same record, keeping its acked severity. Later than that: new record |
+| Condition re-raised within 2 min of clearing | Reopen the same record, keeping its acked severity. Later than that, or if it was cleared by Forget: new, unacked record |
 | Condition ack | Remember the severity acked. It stays acked until severity exceeds that |
 | Condition absent, `hb` > 0, same boot that last reported it | Clear |
 | Condition absent, `hb` > 0, newer boot | Clear only once that boot has been reporting for 90 s |
 | Any `hb` = 0 snapshot | Delivers events and may add or update conditions. **Never clears** and never changes whether the source is monitored |
 | Source silent | A source that has sent `hb` > 0 and nothing at all for 45 s gets a `warn` condition "<src> offline". Its other conditions stay, marked stale. Any snapshot clears "offline" |
 | Hub restart | Records, acks, sources and counters are restored. Conditions are stale until the source reports. The 45 s timer starts at hub boot |
-| Flood | Over 30 new event records per source per minute: dropped silently. Conditions are not limited by this |
+| Flood | Over 30 new `info` event records, or over 30 new `warn` event records, per source per minute (separate budgets): dropped silently. `crit` events and conditions are never limited by this |
 | 21st source | Ignored; header shows `SOURCES FULL` until one is forgotten |
 | 11th condition from a source | Ignored |
 
@@ -118,7 +119,7 @@ One layout, minimum 79x38; larger monitors give the list more rows. Smaller: "Mo
 
 | Rows (79x38) | Content |
 |---|---|
-| 1 | `BASE STATUS   CRIT 1  WARN 2   sources 3/4` (counts are Active records; sources online/known) and any header flags |
+| 1 | `BASE STATUS   CRIT 1  WARN 2   sources 3/4` (counts are Active records; sources online/monitored, so one-shot "not monitored" sources are not counted) and any header flags |
 | 3 | Buttons `Active`, `History`, `Sources` (selected highlighted; not hidden tab panels) |
 | 5-24 | List |
 | 26-33 | Detail: source, severity, state, first and last time, count, text |
@@ -126,12 +127,15 @@ One layout, minimum 79x38; larger monitors give the list more rows. Smaller: "Mo
 
 **Title bar colour:** red if any Active crit, else orange if any Active warn, **acked or not**. With nothing Active: green "All clear" only if at least one source has been heard since the hub started and none is being ignored (`SOURCES FULL`); otherwise grey, showing "No sources heard" or the flag.
 
-Row: `14:02 CRIT smelter    Out of fuel                          x3 ACK`. Red crit, orange warn, light grey info; acked, cleared or stale rows grey.
+Row: `14:02 CRIT smelter    Out of fuel                          x3 ACK`. Red crit, orange warn, light grey info; acked or cleared rows grey. Stale rows keep their colour unless acked and end in `STALE` (acked: `ACK STALE`).
 
 - **Active:** unacked first, then severity, then newest.
 - **History:** all records, newest first; cleared ones show "resolved after 12m".
 - **Sources:** name, computer ID, online/offline/not monitored, last heard, Active count.
 - **Ack / Ack All:** removes events from Active; conditions stay, greyed. Acked records leave the goggles. Conditions cannot be force-cleared.
+- **Ack** acts only on the selected record while its row is visible on the current page; otherwise it does nothing.
+- **Ack All** works only in Active; in History and Sources it is drawn grey and does nothing.
+- **Confirm:** Ack All and Forget need two taps. The first relabels the button `Confirm`; a second tap on it within 5 s acts. Any other tap, a view change or 5 s cancels.
 - **Forget:** removes the source, clears its conditions and acks its events. It returns if it sends again.
 
 ButtonManager: add optional, backwards-compatible `itemColors[index]` (unselected row text colour) to `drawList`; this is the only library change. `setListItems` resets scroll and selection, so refresh with `updateControl` and restore selection by record ID. Page buttons use `scrollList`. Batch redraws with `beginUpdate`/`endUpdate`. `wrapText` does not split long words; the hub must.
@@ -254,7 +258,9 @@ Routine logs; start, pause, config and mode changes; successful deposits, retrie
 | New-boot grace | 90 s | hub |
 | Merge / reopen window | 120 s | hub |
 | Warn events stay Active | 60 min | hub |
-| New event records per source | 30 / min | hub |
+| New event records per source | 30 / min each for info and warn; crit unlimited | hub |
+| Confirm window (Ack All, Forget) | 5 s | hub |
+| Wrong-key log line | at most 1 per 30 s | hub |
 | Record / source / condition caps | 150 / 20 / 10 | hub |
 | Save interval | 5 s | hub |
 | HUD send interval / min gap | 5 s / 1 s | hub |
@@ -289,19 +295,20 @@ Routine logs; start, pause, config and mode changes; successful deposits, retrie
 - [ ] A13. In game: a script that calls `os.queueEvent("x")`, then `notify.warn`, still receives `x`. Tapping wool and smelter buttons during alerts works, and NavHUD prints no "no tick" line.
 - [ ] A14. Goggles show at most 3 alerts plus `+N more`, crit first, nothing for info or acked. `!hud alerts off|on` works for trusted players only. Moving alerts, card, radar and messages into one corner gives no overlap.
 - [ ] A15. `HUB?` appears 15-20 s after the hub stops, and 20-21 s after starting NavHUD (with `basehub.cfg` and modem) while the hub is down.
-- [ ] A16. On a 4x3 monitor: three views, selection kept across updates, paging, Ack, Ack All, Forget.
+- [ ] A16. On a 4x3 monitor: three views, selection kept across updates, paging, Ack, Ack All, Forget. Ack does nothing when the selected row is off the page; Ack All does nothing outside Active; Ack All and Forget act only on a confirming second tap within 5 s. A stale unacked crit stays red.
+- [ ] A21. Phase 1 (sim): 32 `info` then one `crit` from one source within a minute: the crit is Active. A one-shot script sending three `warn`s in a row: all three arrive. A wrong-key message logs one terminal line. A `hubsend`-only source is not counted in `sources n/m`. A forgotten running source's condition returns unacked.
 - [ ] A17. New tests and all NavHUD tests pass.
 - [ ] A18. Auto-start, for hub, smelter, wool and player_info: a reboot starts the program, and one Ctrl+T while it is running returns to the shell with no restart. Hub, wool and player_info: after an error exit the program restarts in 5 s, and Ctrl+T during the countdown stops it. Smelter: a main loop error is restarted only by the smelter itself; Ctrl+T during that 5 s wait ends at the shell with no restart; Ctrl+T during startup sends no "Smelter failed to start".
 - [ ] A19. Installer: `-WhatIf` changes nothing; no computer folder is ever assumed; each program gets exactly its files in 15, entry point last; overwritten files are backed up; an existing `smelter.cfg` and all data files are byte-identical afterwards; a missing `smelter.cfg` is copied; a non-empty `startup.lua` is kept without `-ReplaceStartup` and backed up then replaced with it; an empty one is replaced without the switch; smelter, wool and player_info install cleanly in phase 1.
 - [ ] A20. With the shears chest disconnected, two or more failed passes give one "Shear refill failed" with count 1, and an ack stays. A failure after a successful pass sends it again (merged if within 2 min, per 4.1).
 
 ### Build order
-**Phase 1:** `notify.lua`; `hublib` and hub UI (with the ButtonManager change); `hubsend`; hub `startup.lua`; `install.ps1`; their tests. **Then stop for the user to check in game.** Checkable then: A2 (monitor part), A8 (first sentence), A11, A12, A16, A17, A18 (hub), A19. `hubsend` sends events only, so conditions and "offline" wait for phase 2 (unit tests cover them).
+**Phase 1:** `notify.lua`; `hublib` and hub UI (with the ButtonManager change); `hubsend`; hub `startup.lua`; `install.ps1`; their tests. **Then stop for the user to check in game.** Checkable then: A2 (monitor part), A8 (first sentence), A11, A12, A16, A17, A18 (hub), A19, A21. `hubsend` sends events only, so conditions and "offline" wait for phase 2 (unit tests cover them).
 
 **Phase 2:** smelter and wool changes and their startup files; NavHUD; player_info and its startup file. All remaining criteria.
 
 ## 12. Later ideas
-Ack from goggles; chat or speaker/redstone alarm for crit; signing and encryption; filters and mute; smaller monitor layout; flashing new warnings; chat query of alerts; NavHUD standing "save failing" and "detector lost" conditions; dropped-notification counts; clear history.
+Ack from goggles; chat or speaker/redstone alarm for crit; signing and encryption; filters and mute; smaller monitor layout; flashing new warnings; chat query of alerts; NavHUD standing "save failing" and "detector lost" conditions; dropped-notification counts; clear history. From playtest 1 (`docs/reviews/base-status-hub-playtest1-rulings.md`): clock-jump guard against false "offline" after a pause; page indicator and a list that does not shift while reading; Ack feedback when nothing happens; History dates, resolve time and ordering; freeing slots held by one-shot sources; telling apart two computers with one source name; prefer an advanced, big-enough monitor and warn about basic ones; tab contrast after the in-game check.
 
 ## 13. Open questions (defaults assumed)
 1. Which programs run on which computers, and can each take a modem? Default: separate computers, ender modems, one new hub computer.

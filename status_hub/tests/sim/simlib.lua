@@ -93,8 +93,8 @@ function SIM.newSender(opt)
     local fsT, F = SIM.newFs({ ["basehub.cfg"] = opt.cfg })
     S.fsData = F
     local env = setmetatable({}, { __index = _G })
-    env.os = setmetatable({ epoch = function() return SIM.now end, getComputerID = function() return S.cid end },
-        { __index = os })
+    env.os = setmetatable({ epoch = function() return SIM.now end, getComputerID = function() return S.cid end,
+        startTimer = opt.startTimer, pullEvent = opt.pullEvent }, { __index = os })
     env.fs = fsT
     if opt.shell == false then env.shell = false
     else env.shell = { getRunningProgram = function() return opt.prog or "prog.lua" end } end

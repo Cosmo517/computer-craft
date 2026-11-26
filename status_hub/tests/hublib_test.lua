@@ -569,4 +569,78 @@ do
     check("detail lines", d[1][1] == "Source: smelter (computer 98)" and d[2][1]:find("CRIT", 1, true) and d[4][1] == "Out of fuel")
 end
 
+-- Playtest 1 rulings (spec revision 4) -------------------------------------------------------------------
+do -- D1: crit never flood-limited; info and warn have separate budgets
+    local h = H.new(SIM.now)
+    local S = sender("flood", 11)
+    for i = 1, 32 do SIM.now = SIM.now + 1050; S.notify.info("Info " .. i); feed(h, S) end
+    check("D1: 30 info records kept, 2 dropped", countTitle(h, "Info 31") == 0 and find(h, "Info 30") ~= nil)
+    S.notify.crit("CRIT AFTER FLOOD"); feed(h, S)
+    check("D1: a crit after 32 info within a minute is Active", find(h, "CRIT AFTER FLOOD") and isActive(h, find(h, "CRIT AFTER FLOOD")))
+    S.notify.warn("Warn after info flood"); feed(h, S)
+    check("D1: info does not use up the warn budget", find(h, "Warn after info flood") ~= nil)
+    for i = 1, 35 do S.notify.crit("Crit " .. i); feed(h, S) end
+    check("D1: 35 crits in one minute are all kept", find(h, "Crit 35") ~= nil and find(h, "Crit 1") ~= nil)
+    for i = 1, 31 do SIM.now = SIM.now + 100; S.notify.warn("W " .. i); feed(h, S) end
+    check("D1: warn has its own 30-per-minute budget", find(h, "W 29") ~= nil and not find(h, "W 31"))
+end
+
+do -- D3: header counts online/monitored
+    local h = H.new(SIM.now)
+    local T1 = sender("hubsend", 12); T1.notify.warn("Test"); feed(h, T1)
+    local s = H.summary(h, SIM.now)
+    check("D3: a hubsend-only source is not counted", s.online == 0 and s.monitored == 0 and s.known == 1)
+    local L = sender("loop", 13); L.notify.tick(); feed(h, L)
+    s = H.summary(h, SIM.now)
+    check("D3: a looping source is counted", s.online == 1 and s.monitored == 1 and s.known == 2)
+end
+
+do -- D6b: a condition cleared by Forget never reopens
+    local h = H.new(SIM.now)
+    local S = sender("wool", 14)
+    S.notify.tick(); gap()
+    S.notify.raise("storage", "crit", "Wool storage full"); feed(h, S)
+    local r = find(h, "Wool storage full")
+    H.ack(h, r.id, SIM.now)
+    H.forget(h, "14:wool", SIM.now)
+    step(h, { S }, 11)
+    local r2 = find(h, "Wool storage full")
+    check("D6b: forgotten running source's condition returns as a new, unacked record",
+        r2 and r2.id ~= r.id and not r2.cleared and not H.isAcked(r2) and r.cleared and r.forgotten)
+    local hl = H.hudLines(h, SIM.now)
+    check("D6b: ... and is back in the goggles", hl.lines[1] and hl.lines[1].text == "wool: Wool storage full")
+    local h2 = roundTrip(h)
+    check("D6b: forgotten flag survives a restart", find(h2, "Wool storage full", "cond") and h2.state.records[1].forgotten == true)
+end
+
+do -- D10a: stale rows keep their colour unless acked, and end in STALE / ACK STALE
+    local h = H.new(SIM.now)
+    local S = sender("smelter", 15)
+    S.notify.tick(); S.notify.raise("fuel", "crit", "Out of fuel")
+    gap(); S.notify.raise("output", "warn", "Output chest low"); step(h, { S }, 2)
+    H.ack(h, find(h, "Output chest low").id, SIM.now)
+    local h2 = roundTrip(h) -- restarted hub: conditions stale until the source reports
+    local row, col = H.formatRow(h2, find(h2, "Out of fuel"), SIM.now, 79, 0)
+    check("D10a: stale unacked crit stays red", col == "crit" and row:match(" STALE$") ~= nil, row)
+    row, col = H.formatRow(h2, find(h2, "Output chest low"), SIM.now, 79, 0)
+    check("D10a: stale acked row is grey and ends ACK STALE", col == "grey" and row:match(" ACK STALE$") ~= nil, row)
+end
+
+do -- B9: saved records with wrong field types are refused
+    local h = H.new(SIM.now)
+    local S = sender("x", 16); S.notify.crit("A", "d"); feed(h, S)
+    local function with(f) local st = H.export(h); f(st.records[1]); return H.import(st, SIM.now) end
+    check("B9: detail = {} refused", with(function(r) r.detail = {} end) == nil)
+    check("B9: cleared = 'x' refused", with(function(r) r.cleared = "x" end) == nil)
+    check("B9: acked = 1 refused", with(function(r) r.acked = 1 end) == nil)
+    check("B9: ackSev = 'big' refused", with(function(r) r.ackSev = "big" end) == nil)
+    check("B9: a good state still loads", with(function() end) ~= nil)
+end
+
+do -- D9a helper: sender description for the wrong-key line
+    local c, s = H.describeSender({ cid = 12, src = "smel\nter" })
+    local c2, s2 = H.describeSender({ cid = -1, src = {} })
+    check("D9a: cid and src sanitised, ? when invalid", c == "12" and s == "smel ter" and c2 == "?" and s2 == "?")
+end
+
 SIM.done()

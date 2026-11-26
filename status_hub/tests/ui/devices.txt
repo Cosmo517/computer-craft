@@ -21,7 +21,7 @@ expectstate running
 # resize to 4x3
 resize 79 38
 expect "BASE STATUS"
-expect "NO KEY  NO MODEM"
+expect "NO MODEM  NO KEY"
 expectbg 1 gray
 
 # modem attached later: listens, NO MODEM goes away

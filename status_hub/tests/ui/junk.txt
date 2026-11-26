@@ -32,6 +32,7 @@ expectnot "XXXXXXXXXXXXXXXXXXXXXXXXXXXXXX"
 
 # 21 sources (the raw message from "x" above was valid, so it counts): the 21st is ignored and the header says SOURCES FULL
 tap "Ack All"
+tap "Confirm"
 sender s3 3
 info s3 "hi"
 sender s4 4
@@ -66,7 +67,8 @@ sender s19 19
 info s19 "hi"
 sender s20 20
 info s20 "hi"
-expect "sources 2/20"
+# D3: only monitored sources (good, x) are counted
+expect "sources 2/2"
 expectnot "SOURCES FULL"
 sender s22 22
 warn s22 "From the 21st"
@@ -78,6 +80,7 @@ expectnot "From the 21st"
 tap "Sources"
 tap "s3"
 tap "Forget" 2
+tap "Confirm"
 expectnot "SOURCES FULL"
 wait 2
 warn s22 "From the 21st again"

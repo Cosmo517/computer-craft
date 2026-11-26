@@ -13,7 +13,14 @@ local DIR = SIM.dir
 local hubFs, hubFsData = SIM.newFs({ ["basehub.cfg"] = '{ channel = 4210, key = "test" }' })
 local termMon = SIM.newMonitor(51, 19)
 termMon.api.setTextScale(0.5)
-local termLog = {}
+local termLog = {}   -- every distinct text written to the terminal, in order
+local termSeen = {}
+local termWrite = termMon.api.write
+termMon.api.write = function(s)
+    s = tostring(s)
+    if not termSeen[s] and s:find("%S") then termSeen[s] = true; termLog[#termLog + 1] = s end
+    return termWrite(s)
+end
 local devices = {}      -- name -> { type, api }
 local monName, modemName = nil, nil
 local monitor = nil     -- SIM.newMonitor object
@@ -22,7 +29,12 @@ local hudSent = {}
 local queue, qseq = {}, 0
 local tz = 0
 
+local QUEUE_LIMIT = 256 -- CC:Tweaked drops events when a computer already has 256 queued
+local droppedEvents = 0
 local function queueAt(at, ...)
+    local due = 0
+    for _, q in ipairs(queue) do if q.at <= at then due = due + 1 end end
+    if due >= QUEUE_LIMIT then droppedEvents = droppedEvents + 1 return end
     qseq = qseq + 1
     queue[#queue + 1] = { at = at, seq = qseq, ev = { n = select("#", ...), ... } }
 end
@@ -32,7 +44,6 @@ local function termPrint(...)
     local parts = {}
     for i = 1, select("#", ...) do parts[i] = tostring((select(i, ...))) end
     local s = table.concat(parts, " ")
-    termLog[#termLog + 1] = s
     for line in (s .. "\n"):gmatch("(.-)\n") do
         local _, y = termMon.api.getCursorPos()
         termMon.api.write(line)
@@ -45,7 +56,7 @@ end
 term = termMon.api
 print = termPrint
 printError = termPrint
-write = function(s) termLog[#termLog + 1] = tostring(s); termMon.api.write(s) end
+write = function(s) termMon.api.write(s) end
 fs = hubFs
 shell = { getRunningProgram = function() return "status_hub.lua" end }
 redstone = { getSides = SIM.sides }
@@ -124,9 +135,12 @@ function peripheral.getName(api)
     error("not a peripheral", 2)
 end
 
+local monError = false
 local function attachMonitor(w, h, side)
     side = side or "top"
     monitor = SIM.newMonitor(w, h)
+    local write = monitor.api.write
+    monitor.api.write = function(s) if monError then error("monitor write failed (monerror on)", 2) end return write(s) end
     devices[side] = { type = "monitor", api = monitor.api }
     monName = side
 end
@@ -289,11 +303,13 @@ Commands (times in seconds; text in "double quotes"):
   tap "<text>" [n]                         touch the n-th place where text is on the monitor
   touch <x> <y> | resize <w> <h> | monitor <w> <h> [side] | modem [side]
   detach monitor|modem                     unplug (queues peripheral_detach)
-  cfg "<basehub.cfg text>" | tz <hours> | failwrites on|off | corrupt <file> | file <name>
+  cfg "<basehub.cfg text>" | put <file> <text> | tz <hours> | failwrites on|off | corrupt <file> | file <name>
+  pause <s> (clock jumps, nothing fires) | droptimer | flood <n> | monerror on|off | queue
   screen | colors | term | hud | log       print monitor / with colours / terminal / last HUD message / terminal log
   expect "<text>" | expectnot "<text>" | expectrow <y> "<text>" | expectfg "<text>" <colour>
   expectbg <y> <colour> | expectterm "<text>" | expecthud <lines> [more] [first text]
   expectstate running|stopped|crashed | expectfile <name> | expectnofile <name> | expectnoerrors
+  expecthudrecent <s> | expectlogcount "<text>" <n>
   help | quit]]
 
 local cmds = {}
@@ -377,6 +393,29 @@ function cmds.detach(a)
     settle()
 end
 function cmds.cfg(a) hubFsData.files["basehub.cfg"] = a[1] end
+function cmds.put(_, line) -- put <file> <text to end of line, [[ ]] allowed>
+    local name, text = line:match("^%s*put%s+(%S+)%s(.*)$")
+    hubFsData.files[name] = text
+end
+-- droptimer: the hub's next timer fires while its queue is full, so CC drops it
+-- (the clock moves to the moment it fires; nothing else is delivered).
+function cmds.droptimer()
+    local bi
+    for i, q in ipairs(queue) do
+        if q.ev[1] == "timer" and (not bi or q.at < queue[bi].at) then bi = i end
+    end
+    if bi then
+        if queue[bi].at > SIM.now then SIM.now = queue[bi].at end
+        table.remove(queue, bi)
+    end
+end
+function cmds.pause(a) SIM.now = SIM.now + math.floor(tonumber(a[1]) * 1000 + 0.5) end -- clock runs, nothing fires
+function cmds.monerror(a) monError = a[1] == "on" end
+function cmds.queue() out("queued events: " .. #queue .. ", dropped (256 limit): " .. droppedEvents) end
+function cmds.flood(a) -- flood <n>: n junk modem messages queued at once
+    for _ = 1, tonumber(a[1]) do queueEvent("modem_message", modemName or "back", hubChannel(), hubChannel(), "junk", 5) end
+    settle()
+end
 function cmds.tz(a) tz = math.floor(tonumber(a[1]) * 3600000) end
 function cmds.failwrites(a) hubFsData.failWrites = a[1] == "on" end
 function cmds.corrupt(a) hubFsData.files[a[1]] = "{{{ not a table" end
@@ -424,6 +463,16 @@ function cmds.expecthud(a)
     if ok and a[3] then ok = last.msg.lines[1] and last.msg.lines[1].text == a[3] end
     check("HUD message: " .. n .. " lines, +" .. more .. (a[3] and (', first "' .. a[3] .. '"') or ""), ok,
         last and (#last.msg.lines .. " lines, more " .. last.msg.more .. ", first " .. tostring(last.msg.lines[1] and last.msg.lines[1].text)))
+end
+function cmds.expecthudrecent(a)
+    local last = hudSent[#hudSent]
+    check("a HUD message was sent in the last " .. a[1] .. " s", last and SIM.now - last.t <= tonumber(a[1]) * 1000,
+        last and ((SIM.now - last.t) / 1000 .. " s ago"))
+end
+function cmds.expectlogcount(a) -- counts lines on the terminal screen now
+    local n = 0
+    for y = 1, termMon.h do if termMon.row(y):find(a[1], 1, true) then n = n + 1 end end
+    check(a[2] .. ' terminal line(s) with "' .. a[1] .. '"', n == tonumber(a[2]), n)
 end
 function cmds.expectstate(a) check("hub is " .. a[1], hubState == a[1], hubState .. " " .. tostring(hubErr)) end
 function cmds.expectfile(a) check("file " .. a[1] .. " exists", hubFsData.files[a[1]] ~= nil) end

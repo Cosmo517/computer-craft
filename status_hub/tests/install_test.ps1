@@ -73,10 +73,17 @@ try {
   $h0 = DirHash $c
   $r = Install @{ Program = 'hub'; ComputerDir = $c; WhatIf = $true; ReplaceStartup = $true }
   Check "-WhatIf with changes: nothing changed, no backups" ($r.ok -and (DirHash $c) -eq $h0 -and (Backups).Count -eq 0) $r.out
+  Check "B1: -WhatIf -ReplaceStartup reports the startup.lua it would replace" ($r.out -match 'would update startup.lua') $r.out
+  $r = Install @{ Program = 'hub'; ComputerDir = $c; WhatIf = $true }
+  Check "B1: -WhatIf reports a changed file as an update, not 'same'" ($r.ok -and $r.out -match 'would update hublib.lua' -and
+    $r.out -notmatch 'same +hublib.lua' -and $r.out -match 'same +notify.lua') $r.out
+  Check "B1: -WhatIf warns about a different startup.lua" ($r.out -match 'kept +startup.lua: yours differs') $r.out
+  Check "B1: -WhatIf data-file check still sees the data files" ($r.out -match 'Data files untouched: .*hub_state') $r.out
+  Check "B1: still nothing changed" ((DirHash $c) -eq $h0 -and (Backups).Count -eq 0)
   $r = Install @{ Program = 'hub'; ComputerDir = $c }
   Check "changed file updated" ($r.ok -and (Get-Content (Join-Path $c 'hublib.lua') -Raw) -ne 'old hublib') $r.out
   $b = Backups
-  Check "old copy backed up to install-backups\<timestamp>-hub" ($b.Count -eq 1 -and $b[0].Name -match '^\d{8}-\d{6}-hub$' -and
+  Check "old copy backed up to install-backups\<timestamp>-hub-<computer>" ($b.Count -eq 1 -and $b[0].Name -match '^\d{8}-\d{6}-hub-\d+$' -and
     (Get-Content (Join-Path $b[0].FullName 'hublib.lua') -Raw) -eq 'old hublib')
   $same = $true
   foreach ($k in $data.Keys) { if ((Get-Content -LiteralPath (Join-Path $c $k) -Raw) -ne $data[$k]) { $same = $false } }
@@ -129,6 +136,25 @@ try {
   $c = New-Computer
   $r = Install @{ Program = 'hubsend'; ComputerDir = $c }
   Check "hubsend installs notify.lua then hubsend.lua" ($r.ok -and (Names $c) -eq 'hubsend.lua,notify.lua' -and (Order $r.out) -eq 'notify.lua,hubsend.lua') $r.out
+
+  # --- B8: installs in the same second never share a backup folder --------------------------------------
+  Remove-Item -Recurse -Force (Join-Path $repo 'install-backups') -ErrorAction SilentlyContinue
+  $ca = New-Computer; $cb = New-Computer
+  $okAll = $true
+  foreach ($pair in @(@($ca, 'A1'), @($cb, 'B1'), @($ca, 'A2'))) {
+    Set-Content -LiteralPath (Join-Path $pair[0] 'hubsend.lua') -Value $pair[1] -NoNewline
+    $r = Install @{ Program = 'hubsend'; ComputerDir = $pair[0] }
+    if (-not $r.ok) { $okAll = $false }
+  }
+  $texts = @(Backups | ForEach-Object { Get-Content -LiteralPath (Join-Path $_.FullName 'hubsend.lua') -Raw } | Sort-Object) -join ','
+  Check "B8: one backup folder per install, none overwritten" ($okAll -and (Backups).Count -eq 3 -and $texts -eq 'A1,A2,B1') $texts
+  Check "B8: backup folder names the computer folder" (@(Backups | Where-Object { $_.Name -match "-hubsend-$n(-\d+)?$" }).Count -ge 1)
+
+  # --- B12: a folder in the way aborts before anything is copied ---------------------------------------
+  $c = New-Computer
+  New-Item -ItemType Directory -Path (Join-Path $c 'status_hub.lua') | Out-Null
+  $r = Install @{ Program = 'hub'; ComputerDir = $c }
+  Check "B12: folder named like a file: aborts, nothing copied" (-not $r.ok -and $r.out -match 'in the way' -and (Names $c) -eq 'status_hub.lua') $r.out
 
   # --- a missing source aborts before anything is copied ---------------------------------------------
   Remove-Item (Join-Path $repo 'status_hub\hublib.lua')

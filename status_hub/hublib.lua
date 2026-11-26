@@ -123,7 +123,8 @@ local function openCond(h, s, skey, key, c, boot, now)
     end
     local best
     for _, r in ipairs(h.state.records) do
-        if r.kind == "cond" and r.skey == skey and r.key == key and r.cleared and now - r.cleared < T.MERGE_MS
+        if r.kind == "cond" and r.skey == skey and r.key == key and r.cleared and not r.forgotten
+            and now - r.cleared < T.MERGE_MS
             and (not best or r.cleared > best.cleared) then
             best = r
         end
@@ -143,9 +144,12 @@ local function openCond(h, s, skey, key, c, boot, now)
     return true
 end
 
-local function clearCond(h, s, key, now)
+local function clearCond(h, s, key, now, forgotten)
     local rec = s.open[key] and M.findRecord(h, s.open[key])
-    if rec then rec.cleared = now end
+    if rec then
+        rec.cleared = now
+        if forgotten then rec.forgotten = true end -- never reopened (Forget is not an ack)
+    end
     s.open[key] = nil
 end
 
@@ -174,11 +178,14 @@ local function addEvent(h, s, skey, e, now)
         if e.sev ~= "info" then best.acked = false end
         return true
     end
-    local fl = h.flood[skey] or {}
-    h.flood[skey] = fl
-    while fl[1] and now - fl[1] >= 60000 do table.remove(fl, 1) end
-    if #fl >= T.FLOOD_PER_MIN then return false end
-    fl[#fl + 1] = now
+    if e.sev ~= "crit" then -- crit is never flood-limited; info and warn have separate budgets
+        local fkey = skey .. "|" .. e.sev
+        local fl = h.flood[fkey] or {}
+        h.flood[fkey] = fl
+        while fl[1] and now - fl[1] >= 60000 do table.remove(fl, 1) end
+        if #fl >= T.FLOOD_PER_MIN then return false end
+        fl[#fl + 1] = now
+    end
     addRecord(h, { kind = "event", skey = skey, src = s.src, cid = s.cid, sev = e.sev, title = e.title,
         detail = e.detail, first = t, last = t, order = t, raised = t, count = 1, acked = false,
         hud = e.hud }, now)
@@ -314,12 +321,13 @@ function M.forget(h, skey, now)
     if not s then return false end
     local keys = {}
     for k in pairs(s.open) do keys[#keys + 1] = k end
-    for _, k in ipairs(keys) do clearCond(h, s, k, now) end
+    for _, k in ipairs(keys) do clearCond(h, s, k, now, true) end
     for _, r in ipairs(h.state.records) do
         if r.kind == "event" and r.skey == skey then r.acked = true end
     end
     h.state.sources[skey] = nil
-    h.heard[skey], h.heardAt[skey], h.flood[skey] = nil, nil, nil
+    h.heard[skey], h.heardAt[skey] = nil, nil
+    h.flood[skey .. "|info"], h.flood[skey .. "|warn"] = nil, nil
     h.full = false
     return true
 end
@@ -383,9 +391,10 @@ function M.summary(h, now)
             if r.sev == "crit" then crit = crit + 1 elseif r.sev == "warn" then warn = warn + 1 end
         end
     end
-    local known, online = 0, 0
-    for skey in pairs(h.state.sources) do
+    local known, monitored, online = 0, 0, 0 -- the header shows online/monitored
+    for skey, s in pairs(h.state.sources) do
         known = known + 1
+        if s.monitored then monitored = monitored + 1 end
         if M.sourceState(h, skey) == "online" then online = online + 1 end
     end
     local color, text
@@ -393,7 +402,7 @@ function M.summary(h, now)
     elseif warn > 0 then color = "warn"
     elseif h.heardAny and not h.full then color, text = "clear", "All clear"
     else color, text = "none", h.full and "SOURCES FULL" or "No sources heard" end
-    return { crit = crit, warn = warn, known = known, online = online, color = color, text = text, full = h.full }
+    return { crit = crit, warn = warn, known = known, monitored = monitored, online = online, color = color, text = text, full = h.full }
 end
 
 -- Goggle lines (section 6.1).
@@ -445,14 +454,17 @@ function M.formatRow(h, rec, now, width, offsetMs)
     local suffix = {}
     if rec.count > 1 then suffix[#suffix + 1] = "x" .. rec.count end
     if rec.cleared then suffix[#suffix + 1] = "resolved after " .. M.duration(rec.cleared - rec.raised)
-    elseif M.isStale(h, rec) then suffix[#suffix + 1] = "STALE"
-    elseif M.isAcked(rec) then suffix[#suffix + 1] = "ACK" end
+    else
+        if M.isAcked(rec) then suffix[#suffix + 1] = "ACK" end
+        if M.isStale(h, rec) then suffix[#suffix + 1] = "STALE" end
+    end
     local tail = table.concat(suffix, " ")
     local head = M.clock(rec.order, offsetMs) .. " " .. SEVTEXT[rec.sev] .. " " .. pad(rec.src, T.SRC_LEN) .. " "
     local room = width - #head - (#tail > 0 and #tail + 1 or 0)
     local title = rec.title ~= "" and rec.title or "(no title)"
     local text = head .. pad(title, math.max(0, room)) .. (#tail > 0 and " " .. tail or "")
-    local grey = rec.cleared or M.isStale(h, rec) or M.isAcked(rec)
+    -- stale rows keep their colour unless acked: a grey unacked crit would look handled
+    local grey = rec.cleared or M.isAcked(rec)
         or (rec.kind == "event" and rec.sev ~= "info" and not M.isActive(h, rec, now))
     return text:sub(1, width), grey and "grey" or rec.sev
 end
@@ -537,6 +549,25 @@ local function validRecord(r)
         and type(r.skey) == "string" and type(r.src) == "string" and isInt(r.cid) and type(r.title) == "string"
         and isNum(r.first) and isNum(r.last) and isNum(r.order) and isNum(r.raised) and isInt(r.count)
         and (r.kind == "event" or type(r.key) == "string")
+        and type(r.detail) == "string"
+        and (r.cleared == nil or isNum(r.cleared)) and (r.acked == nil or type(r.acked) == "boolean")
+        and (r.ackSev == nil or RANK[r.ackSev] ~= nil) and (r.hud == nil or type(r.hud) == "boolean")
+        and (r.boot == nil or isNum(r.boot)) and (r.forgotten == nil or type(r.forgotten) == "boolean")
+end
+
+-- cid and src of any message, sanitised for the terminal ("?" if missing or invalid).
+function M.describeSender(msg)
+    if type(msg) ~= "table" then return "?", "?" end
+    local cid = (isInt(msg.cid) and msg.cid >= 0) and tostring(msg.cid) or "?"
+    local src = clean(msg.src, T.SRC_LEN)
+    src = src and src:match("^%s*(.-)%s*$")
+    return cid, (src and src ~= "") and src or "?"
+end
+
+-- The clock jumped (game paused or server stalled): nobody was silent by
+-- choice, so the offline timers start again from now.
+function M.forgive(h, now)
+    for skey in pairs(h.state.sources) do h.heardAt[skey] = now end
 end
 
 -- Returns a hub, or nil and a reason if the table is not a valid saved state.

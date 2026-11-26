@@ -14,8 +14,12 @@
 --   notify.loop()  never returns (add to parallel.waitForAny), or notify.tick() at least every 1 s
 --   notify.config(dir) -> { channel, key, found }
 --
--- Rules: never errors, never prints, never yields (except the sleep in loop).
+-- Rules: never errors, never prints, never yields (except inside loop).
 -- Sends the raw modem API only, on modems directly on a side of the computer.
+-- Until loop/tick is first called (a one-shot script), every change is sent at
+-- once; after that, at most one change-triggered send per second (crit at once).
+-- A condition raised by a script that never calls loop/tick never clears:
+-- only Forget on the hub removes it.
 
 local notify = {}
 
@@ -64,27 +68,43 @@ local function programDir()
     return "" -- the installer puts everything in the computer's root
 end
 
+-- found: the file exists. problem: nil, or what is wrong with it (the
+-- defaults are used for anything wrong).
 local function readConfig(dir)
     local out = { channel = DEFAULT_CHANNEL, key = "", found = false }
     if dir == nil then dir = programDir() end
     local path = fs.combine(tostring(dir), CFG_NAME)
     if not fs.exists(path) or fs.isDir(path) then return out end
+    out.found = true
     local h = fs.open(path, "r")
-    if not h then return out end
+    if not h then out.problem = "cannot be read" return out end
     local text = h.readAll()
     h.close()
     local t = textutils.unserialise(text or "")
-    if type(t) ~= "table" then return out end
-    out.found = true
-    if validChannel(t.channel) then out.channel = t.channel end
-    if type(t.key) == "string" then out.key = t.key end
+    if type(t) ~= "table" then
+        out.problem = "is not a { ... } table (check the braces and quotes)"
+        return out
+    end
+    local problems = {}
+    if t.channel ~= nil then
+        if validChannel(t.channel) then out.channel = t.channel
+        else problems[#problems + 1] = "channel must be a whole number 0-65534" end
+    end
+    if t.key ~= nil then
+        if type(t.key) == "string" then out.key = t.key
+        else problems[#problems + 1] = "key must be text in quotes" end
+    end
+    for k in pairs(t) do
+        if k ~= "channel" and k ~= "key" then problems[#problems + 1] = "unknown setting " .. tostring(k) end
+    end
+    if #problems > 0 then out.problem = table.concat(problems, "; ") end
     return out
 end
 
 function notify.config(dir)
     local ok, r = pcall(readConfig, dir)
     if ok and type(r) == "table" then return r end
-    return { channel = DEFAULT_CHANNEL, key = "", found = false }
+    return { channel = DEFAULT_CHANNEL, key = "", found = false, problem = "cannot be read" }
 end
 
 local function sideModems()
@@ -126,7 +146,8 @@ local function send(t)
 end
 
 local function flush(t)
-    if pending and (critPending or lastSend == nil or t - lastSend >= MIN_GAP_MS) then
+    -- hb == 0: loop/tick never ran (a one-shot script), so nothing would send a held change later
+    if pending and (critPending or hb == 0 or lastSend == nil or t - lastSend >= MIN_GAP_MS) then
         send(t)
     elseif hb > 0 and (lastSend == nil or t - lastSend >= HEARTBEAT_MS) then
         send(t)
@@ -198,10 +219,23 @@ function notify.raise(key, severity, title, detail) pcall(raise, key, severity, 
 function notify.clear(key) pcall(clear, key) end
 function notify.tick() pcall(tick) end
 
+-- Ticks every second. It does not rely on the timer event alone: CC drops
+-- events when a computer has 256 queued, and a lost timer would stop the
+-- heartbeat for good. So any event arriving after the tick was due also ticks.
 function notify.loop()
+    local timer, due
+    local function arm()
+        timer = os.startTimer(1)
+        due = now() + 1000
+    end
+    pcall(tick)
+    arm()
     while true do
-        pcall(tick)
-        sleep(1) -- Terminated propagates from here
+        local ev, id = os.pullEvent() -- Terminated propagates from here
+        if (ev == "timer" and id == timer) or now() >= due then
+            pcall(tick)
+            arm()
+        end
     end
 end
 
