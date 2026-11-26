@@ -1,0 +1,13 @@
+# navhud has its own git repository
+navhud/
+
+.venv/
+__pycache__/
+
+# runtime data and local settings
+basehub.cfg
+hub_state*
+*.db
+*.db.*
+*.log
+install-backups/
