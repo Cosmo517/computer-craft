@@ -1,0 +1,88 @@
+# A12: wrong key, junk messages and a full source table never crash the hub or change anything.
+start
+sender good 1 loop
+wait 2
+sender forger 2 wrongkey
+crit forger "Forged alert"
+wait 2
+expectnot "Forged alert"
+raw nil
+raw 5
+raw "hello"
+raw {}
+raw { p = "basehub", v = 1, kind = "snap", key = "test" }
+raw { p = "basehub", v = 1, kind = "snap", key = "test", src = "x", cid = -1, boot = 1, n = 1, hb = 1 }
+raw { p = "basehub", v = 1, kind = "snap", key = "test", src = {}, cid = 1, boot = 1, n = 1, hb = 1 }
+raw { p = "basehub", v = 1, kind = "snap", key = "test", src = "x", cid = 1, boot = 1, n = 1, hb = 1, events = "no", conds = 7 }
+raw { p = "basehub", v = 1, kind = "hud", key = "test", lines = {} }
+raw { p = "basehub", v = 1, kind = "snap", key = "test", src = "junky", cid = 9, boot = 1, n = 1, hb = 0, events = { { seq = 1, sev = "boom", title = "x" }, { seq = 2, sev = "warn", title = 5 } }, conds = { a = { sev = "info", title = "x" }, b = 5 } }
+wait 2
+expectnot "Forged"
+expect "All clear"
+tap "Sources"
+expect "good"
+expect "junky"
+expectnot "forger"
+tap "Active"
+# A valid message with junk text: control characters stripped, long titles cut
+raw { p = "basehub", v = 1, kind = "snap", key = "test", src = "junky", cid = 9, boot = 1, n = 2, hb = 0, events = { { seq = 3, sev = "warn", title = "Tab\there\nnewline " .. string.rep("X", 60) } } }
+wait 1
+expect "Tab here newline XXXXXXXXXXXXXXXXXXXXXXX"
+expectnot "XXXXXXXXXXXXXXXXXXXXXXXXXXXXXX"
+
+# 21 sources (the raw message from "x" above was valid, so it counts): the 21st is ignored and the header says SOURCES FULL
+tap "Ack All"
+sender s3 3
+info s3 "hi"
+sender s4 4
+info s4 "hi"
+sender s5 5
+info s5 "hi"
+sender s6 6
+info s6 "hi"
+sender s7 7
+info s7 "hi"
+sender s8 8
+info s8 "hi"
+sender s10 10
+info s10 "hi"
+sender s11 11
+info s11 "hi"
+sender s12 12
+info s12 "hi"
+sender s13 13
+info s13 "hi"
+sender s14 14
+info s14 "hi"
+sender s15 15
+info s15 "hi"
+sender s16 16
+info s16 "hi"
+sender s17 17
+info s17 "hi"
+sender s18 18
+info s18 "hi"
+sender s19 19
+info s19 "hi"
+sender s20 20
+info s20 "hi"
+expect "sources 2/20"
+expectnot "SOURCES FULL"
+sender s22 22
+warn s22 "From the 21st"
+wait 1
+expect "SOURCES FULL"
+expectnot "All clear"
+expectbg 1 gray
+expectnot "From the 21st"
+tap "Sources"
+tap "s3"
+tap "Forget" 2
+expectnot "SOURCES FULL"
+wait 2
+warn s22 "From the 21st again"
+wait 1
+tap "Active"
+expect "From the 21st again"
+expectnoerrors
+expectstate running

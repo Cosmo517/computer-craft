@@ -1,0 +1,65 @@
+# Conditions from a looping sender: ack keeps them Active and red, clear, offline, reopen.
+start
+sender smelter 5 loop
+wait 2
+expect "sources 1/1"
+expect "All clear"
+expectbg 1 green
+raise smelter fuel crit "Out of fuel" "Fuel chest empty, 12 items queued"
+wait 1
+expectrow 5 "CRIT smelter          Out of fuel"
+expectbg 1 red
+expecthud 1 0 "smelter: Out of fuel"
+tap "Out of fuel"
+expect "Severity: CRIT   condition, active"
+tap "Ack"
+# A3: acked condition stays in Active, greyed, title stays red, leaves the goggles
+expectrow 5 "Out of fuel"
+expectrow 5 "ACK"
+# selected row: black on light blue
+expectfg "CRIT smelter" black
+tap "History"
+expectfg "CRIT smelter" gray
+tap "Active"
+expectbg 1 red
+wait 2
+expecthud 0 0
+# a second, warn condition: the title bar stays red while an acked crit is Active
+raise smelter output warn "Output chest low" "3 slots free"
+wait 2
+expect "WARN smelter          Output chest low"
+expectbg 1 red
+# clear: the sender holds it 10 s
+clear smelter fuel
+wait 9
+expect "Out of fuel"
+wait 3
+expectnot "Out of fuel"
+tap "History"
+expect "resolved after"
+tap "Active"
+# offline: sender program stops
+# A10: offline 35-46 s after the last message
+loop smelter off
+wait 30
+expectnot "smelter offline"
+wait 16
+expect "WARN smelter          smelter offline"
+expect "STALE"
+expect "sources 0/1"
+tap "Sources"
+expect "offline"
+tap "Active"
+loop smelter on
+wait 2
+expectnot "smelter offline"
+expectnot "STALE"
+expect "sources 1/1"
+# restart the sender (new boot): old condition is kept for 90 s, then cleared
+reboot smelter
+wait 60
+expect "Output chest low"
+wait 35
+expectnot "Output chest low"
+expect "All clear"
+expectnoerrors

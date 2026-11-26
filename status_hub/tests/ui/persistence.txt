@@ -1,0 +1,69 @@
+# A9 and 5.2: restart keeps records and acks; stale until the source reports; bad file; failed writes.
+start
+sender smelter 5 loop
+sender players 6 loop
+wait 2
+raise smelter fuel crit "Out of fuel"
+wait 2
+warn smelter "Jam cleared: iron"
+wait 2
+info players "Steve joined"
+wait 2
+tap "Out of fuel"
+tap "Ack"
+expectfile hub_state
+restart
+expectstate running
+expect "Out of fuel"
+expect "Jam cleared: iron"
+expectbg 1 red
+expect "sources 0/2"
+# the sources keep running; the restarted hub hears them again
+wait 11
+expect "sources 2/2"
+expectnot "STALE"
+# unacked first: the acked condition is second
+expectrow 6 "ACK"
+tap "History"
+expect "Steve joined"
+expect "Jam cleared: iron"
+tap "Active"
+# a sender still running after the hub restart: no "offline", no duplicates
+wait 60
+expectnot "offline"
+tap "History"
+expectnot "x2"
+
+# restart while a source is down: conditions stale, offline 45 s after hub boot
+loop smelter off
+stop
+wait 30
+start
+expect "STALE"
+wait 40
+expectnot "smelter offline"
+wait 6
+expect "smelter offline"
+
+# an unreadable hub_state is moved to hub_state.bad and the hub starts empty
+stop
+corrupt hub_state
+start
+expectstate running
+expectfile hub_state.bad
+expect "No sources heard"
+expectterm "unreadable"
+
+# a failed write shows DISK and retries
+failwrites on
+tap "Ack All"
+crit players "Player Info crashed"
+wait 2
+tap "Player Info crashed"
+tap "Ack"
+expect "DISK"
+failwrites off
+wait 6
+expectnot "DISK"
+expectfile hub_state
+expectnoerrors

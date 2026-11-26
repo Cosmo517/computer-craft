@@ -1,0 +1,91 @@
+# A16: selection kept across updates (by record, not row), paging, Ack on a scrolled list.
+start
+sender wool 3 loop
+wait 2
+warn wool "First warning" "one"
+wait 2
+tap "First warning"
+expect "Source: wool (computer 3)"
+expect "one"
+# a newer warning sorts above it: the selection follows the record
+warn wool "Second warning" "two"
+wait 2
+expectrow 5 "Second warning"
+expectrow 6 "First warning"
+expectfg "First warning" black
+expect "one"
+expectnot "two"
+# a crit sorts first; still the same record selected
+crit wool "Wool farm crashed" "three"
+wait 2
+expectrow 7 "First warning"
+expectfg "First warning" black
+expect "one"
+
+# 30 more events (spaced so the flood rule does not drop them): the list scrolls
+info wool "filler"
+raise wool c1 warn "Cond 01"
+wait 2
+raise wool c2 warn "Cond 02"
+wait 2
+raise wool c3 warn "Cond 03"
+wait 2
+raise wool c4 warn "Cond 04"
+wait 2
+raise wool c5 warn "Cond 05"
+wait 2
+raise wool c6 warn "Cond 06"
+wait 2
+raise wool c7 warn "Cond 07"
+wait 2
+raise wool c8 warn "Cond 08"
+wait 2
+raise wool c9 warn "Cond 09"
+wait 2
+raise wool c10 warn "Cond 10"
+wait 2
+warn wool "Event 11"
+wait 2
+warn wool "Event 12"
+wait 2
+warn wool "Event 13"
+wait 2
+warn wool "Event 14"
+wait 2
+warn wool "Event 15"
+wait 2
+warn wool "Event 16"
+wait 2
+warn wool "Event 17"
+wait 2
+warn wool "Event 18"
+wait 2
+warn wool "Event 19"
+wait 2
+warn wool "Event 20"
+wait 2
+expect "CRIT 1  WARN 22"
+# 23 rows do not fit in 20: scroll markers, the oldest rows are below
+expectrow 5 " "
+expectrow 24 "v"
+expect "Event 20"
+expectnot "wool             First warning"
+tap "Page Down"
+expect "wool             First warning"
+expectrow 5 "^"
+tap "Page Up"
+expectnot "wool             First warning"
+expect "Event 20"
+# the selection survived all of that
+expect "Source: wool (computer 3)"
+expect "one"
+# Ack the selected record from page 2
+tap "Page Down"
+tap "Ack"
+expect "CRIT 1  WARN 21"
+tap "History"
+expect "Event 20"
+tap "Page Down"
+expect "wool             First warning"
+expect "filler"
+expectnoerrors

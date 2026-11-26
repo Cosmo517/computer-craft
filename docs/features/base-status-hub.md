@@ -1,6 +1,6 @@
 # Feature: Base Status Hub (v1)
 
-Revision 2 (after `docs/reviews/base-status-hub-review.md`). Paths are relative to the `computercraft` project root. NavHUD is described as of commit `e50d93b` (start from that or later, with a clean tree) and cited by function name. Line numbers are for the other programs.
+Revision 3: revision 2 (after `docs/reviews/base-status-hub-review.md`), default assumptions approved by the user, plus auto-start (14), an install script (15), one shear refill rule and a two-phase build order. Paths are relative to the `computercraft` project root. NavHUD is described as of commit `e50d93b` (start from that or later, with a clean tree) and cited by function name. Line numbers are for the other programs.
 
 ## 1. Purpose
 Any program in the base can post a notification in one line. A hub computer collects them, shows a list with details on a monitor, and shows unacknowledged warnings and critical alerts on NavHUD goggles.
@@ -169,7 +169,7 @@ Candidates: Active, unacked warn/crit records with `hud ~= false` (stale include
   - `tick`: check staleness beside `expireToasts`; call `drawAlerts` after `drawNav`, before `emitPanels`, in every drawn frame.
   - `drawAlerts`: build with `newPanel("alerts", ...)`, `pRect`, `pText`, sized like `drawCard`; ids `hud.alerts.*`. `hudcfg.layout` places it.
   - `drawStatus`: add `HUB?` after REC/EDIT and widen the panel.
-- `install.ps1`: add `..\libs\notify.lua` to `$files` if present, **before** the line that moves `navhud.lua` to the end (so the entry point is still copied last); add `basehub.cfg*` to `Test-DataFile` and the description. The installer therefore never creates `basehub.cfg`; the user does. Note `libs/` is outside the NavHUD git repo.
+- `navhud/install.ps1`: add `..\libs\notify.lua` to `$files` if present, **before** the line that moves `navhud.lua` to the end (so the entry point is still copied last); add `basehub.cfg*` to `Test-DataFile` and the description. The installer therefore never creates `basehub.cfg`; the user does. Note `libs/` is outside the NavHUD git repo.
 - `NAVHUD.md`: document alerts, `basehub.cfg` and `!hud alerts`.
 
 ## 7. Source names
@@ -188,7 +188,7 @@ Candidates: Active, unacked warn/crit records with `hud ~= false` (stale include
 | "Jam cleared: <type>" | event, warn | `ejectStuck`, after the eject; detail = item, furnace, count |
 | "Furnaces disconnected" | event, warn | `findFurnaces`, only when the count drops |
 | "Smelter error, restarting" | event, crit | Main restart loop (2029), not on `Terminated` |
-| "Smelter failed to start" | event, crit | Fatal startup branch (2049) |
+| "Smelter failed to start" | event, crit | Fatal startup branch (2049), not on `Terminated` |
 
 Changes:
 - Add `readLevels()` (item count, fuel count, output free and size; or "unreadable" if any call fails), called once per loop. `drawMonitorUnsafe` uses its result instead of reading chests itself (1181-1185), so there are no extra peripheral calls. When unreadable the monitor shows `?` for the three values and a red `CHEST NOT READABLE` banner. **Largest smelter change.**
@@ -219,14 +219,14 @@ No shears-empty or storage-full alert exists today; both need **new detection**.
 | "Rebalance failed" | event, warn | `rebalanceLoop` error branch |
 | "Shear refill failed" | event, warn | `refillShearsLoop` error branch |
 | "Wool farm failed to start" | event, crit | New check: no monitor (81); post, then error. Include and setup go above this |
-| "Wool farm crashed" | event, crit | `pcall` the final `parallel.waitForAny` (1752); post unless `Terminated`, re-raise |
+| "Wool farm crashed" | event, crit | `pcall` the final `parallel.waitForAny` (1752). On `Terminated`, return normally (section 14); otherwise post and re-raise |
 
-Send "Wool save failed" and "Rebalance failed" only when that work starts failing, and again only after a success in between (otherwise each retry removes the ack).
+Send "Wool save failed", "Rebalance failed" and "Shear refill failed" only when that work starts failing, and again only after a success in between (otherwise each retry removes the ack). For shears, success is a `refillShearsOnce` pass without error; a paused cycle does not count.
 
 Add `notify.loop` to line 1752. Other early errors are only seen as "offline" (for a source seen before).
 
 ### 8.3 Player Info (`player_info/player_info.lua`)
-"<name> joined" and "<name> left" (info, in `playerJoining` / `playerLeaving`); "Player Info crashed" (crit, `pcall` line 822 as for wool). Add `notify.loop` there. Never send marks, whispers or command replies: marks are private and the hub is shared.
+"<name> joined" and "<name> left" (info, in `playerJoining` / `playerLeaving`); "Player Info crashed" (crit, `pcall` line 822 as for wool, including the normal return on `Terminated`). Add `notify.loop` there. Never send marks, whispers or command replies: marks are private and the hub is shared.
 
 ### 8.4 NavHUD as a sender
 Events only. Call `notify.tick()` from `runTick` in `mainLoop`.
@@ -270,7 +270,8 @@ Routine logs; start, pause, config and mode changes; successful deposits, retrie
 - NavHUD: `alerttest.lua`; `scen20.lua` (next free number) for panel, moved corners, `!hud alerts`, `HUB?` with and without a hub ever heard, idle mode, junk. Add a flagged modem and `redstone.getSides` to `mock_sched.lua` (else `strict.lua` complains).
 - `run_all.py`: copy `../libs/notify.lua`; write `basehub.cfg` for `scen20` in `setup_scen`.
 - Update `hudtest.lua` (its `!hud` list pattern gains `alerts` after `card`; check all `listLines` are at most 60 chars with every element in a bottom corner) and the `!hud` list expectation in `scen18.lua`. `scen17` golden output must pass **unchanged**.
-- Smelter and wool changes, the monitor and real modems are checked in game.
+- `tests/install_test.ps1` (phase 1): runs `install.ps1` against temporary folders only and checks A19.
+- Smelter and wool changes, startup files, the monitor and real modems are checked in game.
 
 ## 11. Acceptance criteria
 - [ ] A1. With no modem, and again with `notify.lua` deleted: all four programs start without errors; smelter moves items and its buttons work; wool deposits, retrieves and refreshes stock every 15 s; player_info answers `help`; NavHUD navigates and shows replies.
@@ -290,8 +291,14 @@ Routine logs; start, pause, config and mode changes; successful deposits, retrie
 - [ ] A15. `HUB?` appears 15-20 s after the hub stops, and 20-21 s after starting NavHUD (with `basehub.cfg` and modem) while the hub is down.
 - [ ] A16. On a 4x3 monitor: three views, selection kept across updates, paging, Ack, Ack All, Forget.
 - [ ] A17. New tests and all NavHUD tests pass.
+- [ ] A18. Auto-start, for hub, smelter, wool and player_info: a reboot starts the program, and one Ctrl+T while it is running returns to the shell with no restart. Hub, wool and player_info: after an error exit the program restarts in 5 s, and Ctrl+T during the countdown stops it. Smelter: a main loop error is restarted only by the smelter itself; Ctrl+T during that 5 s wait ends at the shell with no restart; Ctrl+T during startup sends no "Smelter failed to start".
+- [ ] A19. Installer: `-WhatIf` changes nothing; no computer folder is ever assumed; each program gets exactly its files in 15, entry point last; overwritten files are backed up; an existing `smelter.cfg` and all data files are byte-identical afterwards; a missing `smelter.cfg` is copied; a non-empty `startup.lua` is kept without `-ReplaceStartup` and backed up then replaced with it; an empty one is replaced without the switch; smelter, wool and player_info install cleanly in phase 1.
+- [ ] A20. With the shears chest disconnected, two or more failed passes give one "Shear refill failed" with count 1, and an ack stays. A failure after a successful pass sends it again (merged if within 2 min, per 4.1).
 
-Build order: notify + hublib with tests; hub UI + hubsend; smelter and wool; NavHUD; player_info.
+### Build order
+**Phase 1:** `notify.lua`; `hublib` and hub UI (with the ButtonManager change); `hubsend`; hub `startup.lua`; `install.ps1`; their tests. **Then stop for the user to check in game.** Checkable then: A2 (monitor part), A8 (first sentence), A11, A12, A16, A17, A18 (hub), A19. `hubsend` sends events only, so conditions and "offline" wait for phase 2 (unit tests cover them).
+
+**Phase 2:** smelter and wool changes and their startup files; NavHUD; player_info and its startup file. All remaining criteria.
 
 ## 12. Later ideas
 Ack from goggles; chat or speaker/redstone alarm for crit; signing and encryption; filters and mute; smaller monitor layout; flashing new warnings; chat query of alerts; NavHUD standing "save failing" and "detector lost" conditions; dropped-notification counts; clear history.
@@ -303,5 +310,46 @@ Ack from goggles; chat or speaker/redstone alarm for crit; signing and encryptio
 4. Player join/leave is history only and never reaches the goggles. Is that right?
 5. Warnings, not only crits, stay in the goggles until acked on the monitor or expired. Too much?
 6. Alerts in chat when not wearing goggles? Default no.
-7. Do smelter, wool farm and player_info auto-start after a chunk reload? If not, they show offline.
+7. Resolved: smelter, wool farm and player_info get startup files (14).
 8. NavHUD "radar detector lost" is left out of v1, and save failures are one-off events. Acceptable?
+9. New: if the smelter's furnaces or chests take over about 10 s to attach after a reload, it stops with "Smelter failed to start" (existing behaviour). Default: no automatic retry.
+10. New: are the in-game programs saved as `super_smelter`, `wool_farm` and `player_info`? The installer and startup files assume so.
+
+## 14. Auto-start
+Startup files are `<folder>/startup.lua` in `super_smelter`, `wool_farm`, `player_info` (and `status_hub`, section 5), installed in the computer's root. A normal Ctrl+T stop must never restart.
+
+| Program | `startup.lua` | Program change needed |
+|---|---|---|
+| Hub | As `navhud/src/startup.lua`, running `status_hub` | Return normally on `Terminated` |
+| Wool farm | Same loop, running `wool_farm` | Return normally on `Terminated` (8.2) |
+| Player Info | Same loop, running `player_info` | Return normally on `Terminated` (8.3) |
+| Super Smelter | **No loop:** a single `shell.run("super_smelter")` | Only the 8.1 `Terminated` check |
+
+- Loop message: `<program> stopped with an error. Restarting in 5 s (Ctrl+T to cancel).` Each file has the same kind of header comment as NavHUD's.
+- Smelter: it already restarts its own main loop and returns normally after Ctrl+T or a fatal startup error. Ctrl+T during its restart sleep ends it with an error, which an outer loop would wrongly restart. Never pass `setup`; that stays a manual command. If no chests are configured, the existing setup wizard waits for input.
+- Known limit: Ctrl+T during wool farm's startup work, before its main loops run, may need a second Ctrl+T during the countdown.
+- A wool or player_info crash loop merges into one crit record that returns to Active on each repeat.
+
+## 15. Install script: `install.ps1`
+At the `computercraft` root, Windows PowerShell 5.1, modelled on `navhud/install.ps1` (which stays NavHUD's installer).
+
+```powershell
+.\install.ps1 -Program hub -ComputerDir <folder> [-ReplaceStartup] [-WhatIf]
+```
+
+`-Program` (`hub`, `smelter`, `wool`, `player_info`, `hubsend`) and `-ComputerDir` are mandatory, with **no default folder**. The folder must already exist. It copies to local folders only and **cannot reach a remote server's computers**; the help text says so.
+
+All files land in the computer's root. Copy in the order listed (entry point last):
+
+| Program | Files, in order (source folder is the program's own unless shown) | Never overwritten |
+|---|---|---|
+| `hub` | `libs/notify.lua`, `libs/ButtonManager.lua`, `hublib.lua`, `startup.lua`, **`status_hub.lua`** | `hub_state`, `hub_state.tmp`, `hub_state.bad`, `ui_state.dat` |
+| `smelter` | `libs/notify.lua`, `status_hub/hubsend.lua`, `smelter.cfg` (only if missing), `startup.lua`, **`super_smelter.lua`** | `smelter.cfg`, `smelter_setup`, `smelter_stats`, `smelter_state`, `smelter.log`, `smelter.log.old` |
+| `wool` | `libs/notify.lua`, `libs/ButtonManager.lua`, `status_hub/hubsend.lua`, `startup.lua`, **`wool_farm.lua`** | `chest_wool_data`, `chest_wool_data.tmp`, `activity_log.dat`, `activity_log.dat.tmp`, `ui_state.dat` |
+| `player_info` | `libs/notify.lua`, `status_hub/hubsend.lua`, `startup.lua`, **`player_info.lua`** | `player_data.txt`, `marks.txt` |
+| `hubsend` (test sender) | `libs/notify.lua`, **`status_hub/hubsend.lua`** | none of its own |
+
+- The data guard covers **every** name in the last column for every program, plus `basehub.cfg*` and NavHUD's `nav.db*`, `radar.db*`, `hud.cfg*`, `visits.db*`. These are hashed before and after; any change, removal or new data file fails loudly. The one exception is creating a missing `smelter.cfg`. The installer never creates `basehub.cfg`; it prints a reminder if it is missing.
+- Other files: identical ones are skipped; changed ones are first backed up to `install-backups/<timestamp>-<program>/`.
+- `startup.lua`: copied if missing, empty or whitespace only. If it differs and is non-empty, keep it and warn, unless `-ReplaceStartup` (back up, then replace). The rest of the install continues. If a file or folder named `startup` (no extension) exists, never touch it, skip `startup.lua` even with the switch, and warn.
+- Phase 1: a missing source `startup.lua` is skipped with a "not in this build" line. If the entry source never mentions `notify`, install it anyway and print that this version sends no notifications yet. Any other missing source file aborts before anything is copied.

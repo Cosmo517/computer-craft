@@ -1,0 +1,60 @@
+# No modem, no monitor, too small, resize, bigger monitor, no key.
+detach modem
+detach monitor
+cfg "{ channel = 4300 }"
+start
+expectstate running
+expectterm "NO MONITOR"
+expectterm "Modem: NO MODEM"
+expectterm "NO KEY"
+expectterm "channel 4300 (HUD 4301)"
+wait 5
+expectstate running
+
+# a monitor that is too small (2x2 blocks)
+monitor 39 24
+expect "Monitor too small, need 4x3"
+expectterm "too small"
+touch 5 5
+expectstate running
+
+# resize to 4x3
+resize 79 38
+expect "BASE STATUS"
+expect "NO KEY  NO MODEM"
+expectbg 1 gray
+
+# modem attached later: listens, NO MODEM goes away
+modem left
+wait 2
+expectnot "NO MODEM"
+expectterm "Modem: left"
+sender navhud 4 loop
+wait 2
+warn navhud "Save failed: nav.db"
+wait 2
+expect "Save failed: nav.db"
+expecthud 1 0 "navhud: Save failed: nav.db"
+
+# monitor unplugged and a bigger one attached: the list gets more rows
+detach monitor
+expectterm "NO MONITOR"
+warn navhud "Unreadable file: hud.cfg"
+wait 2
+monitor 100 50
+expect "Unreadable file: hud.cfg"
+expectrow 1 "BASE STATUS"
+expectrow 48 "Ack All"
+expectrow 38 "Tap a row"
+expectrow 36 " "
+resize 100 37
+expect "Monitor too small"
+resize 79 38
+expectrow 36 "Ack All"
+expectrow 26 "Tap a row"
+
+# modem removed while running
+detach modem
+wait 2
+expect "NO MODEM"
+expectnoerrors

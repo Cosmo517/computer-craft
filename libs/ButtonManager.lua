@@ -1033,7 +1033,10 @@ local function drawList(control)
                 mon.setTextColor(control.selectedItemTextColor or themeColor("list", "selectedItemText", colors.black))
             else
                 mon.setBackgroundColor(control.itemColor or themeColor("list", "item", colors.black))
-                mon.setTextColor(control.itemTextColor or themeColor("list", "itemText", colors.white))
+                -- Optional per-row text colour: control.itemColors[index]
+                -- (unselected rows only; absent = the normal list colour).
+                mon.setTextColor((control.itemColors and control.itemColors[index])
+                    or control.itemTextColor or themeColor("list", "itemText", colors.white))
             end
 
             local text = tostring(item)

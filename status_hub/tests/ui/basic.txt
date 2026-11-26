@@ -1,0 +1,84 @@
+# Startup, events arriving, tabs, selection, Ack, Ack All, Forget, Ctrl+T.
+start
+expectstate running
+expect "BASE STATUS   CRIT 0  WARN 0   sources 0/0"
+expect "No sources heard"
+expectbg 1 gray
+expect "Active"
+expect "History"
+expect "Sources"
+expect "Ack All"
+expect "Page Down"
+expect "Nothing active."
+expectterm "Monitor: top 79x38"
+expectterm "Modem: back"
+
+# A2 (monitor part): hubsend-style one-shot events from another computer
+sender hubsend 9
+warn hubsend "Test" "Hello"
+wait 1
+expect "WARN hubsend          Test"
+expectfg "WARN hubsend" orange
+expectbg 1 orange
+expect "CRIT 0  WARN 1   sources 0/1"
+crit hubsend "Second" "Boom"
+# a one-shot sender sends at most once per second: space the calls out
+wait 2
+info hubsend "Just info"
+wait 1
+expectbg 1 red
+expectrow 5 "CRIT hubsend          Second"
+expectrow 6 "WARN hubsend          Test"
+expectnot "Just info"
+expecthud 2 0 "hubsend: Second"
+
+# select a row: detail shows it
+tap "Test"
+expect "Source: hubsend (computer 9)"
+expect "Severity: WARN   event, active"
+expect "Hello"
+
+# Ack removes the event from Active and from the goggles
+tap "Ack"
+expectnot "WARN hubsend          Test"
+expect "CRIT 1  WARN 0"
+wait 2
+expecthud 1 0 "hubsend: Second"
+expectfile hub_state
+
+# History shows everything, newest first, acked greyed
+tap "History"
+expect "INFO hubsend          Just info"
+expect "Test"
+expectfg "WARN hubsend" gray
+expectfg "INFO hubsend" lightGray
+expectfg "CRIT hubsend" red
+
+# Ack All
+tap "Active"
+tap "Ack All"
+expect "Nothing active."
+expect "CRIT 0  WARN 0"
+expectbg 1 green
+expect "All clear"
+wait 2
+expecthud 0 0
+
+# Sources view and Forget
+tap "Sources"
+expect "hubsend          #9     not monitored"
+expect "Forget"
+tap "hubsend"
+expect "Source: hubsend (computer 9)"
+tap "Forget" 2
+expectnot "hubsend          #9"
+expect "sources 0/0"
+tap "History"
+expect "Test"
+
+# Ctrl+T: normal return (startup.lua does not restart)
+stop
+expectstate stopped
+expect "STATUS HUB STOPPED"
+expectterm "Status hub stopped."
+expectnoerrors
