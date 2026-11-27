@@ -30,12 +30,14 @@
        for the nearly-full main chests). If all of those are full, the
        program claims an empty backup chest and pushes straight into it.
     2. Rebalancing (rebalanceLoop, always running): periodically checks
-       every color's main chest(s) for fullness. Once one is nearly
-       full, the program proactively relocates a chunk of its contents
-       into that color's existing backup chests, and only claims a fresh
-       empty backup chest if none of those had room -- freeing slots so
-       that chest's hopper can keep depositing incoming wool from the
-       farm, even though nothing about the physical hopper wiring changed.
+       every color's main chest(s) for fullness, treating each one on its
+       own (separate hopper-fed banks of the same color are all relieved
+       in the same pass). For each nearly-full one, the program relocates
+       a chunk of its contents into that color's existing backup chests,
+       and claims a fresh empty backup chest for whatever they couldn't
+       take -- freeing slots so that chest's hopper can keep depositing
+       incoming wool from the farm, even though nothing about the physical
+       hopper wiring changed.
     A freshly-claimed chest that ends up receiving nothing is unassigned
     again straight away, so it doesn't sit reserved but empty.
 
@@ -779,9 +781,97 @@ end
 -- claimed backup chest if none of those could take anything. Backup
 -- chests aren't checked for fullness here -- nothing auto-fills them
 -- beyond what this program itself already controls, so they don't need
--- the same proactive relief. Only handles one chest per call (further
--- passes of the loop will catch anything still needing attention).
--- Call via withStorageLock (rebalanceAllColors does).
+-- the same proactive relief.
+
+-- Moves up to one REBALANCE_CHUNK of itemName out of a single main chest:
+-- into the color's existing backups first, then into one freshly claimed
+-- chest for whatever those couldn't take. Returns the amount moved.
+local function relieveMainChest(itemName, lists, chestName, sourceChest)
+    local sourceItems = sourceChest.list()
+    local remainingToMove = REBALANCE_CHUNK
+    local moved = 0
+    local touched = { [chestName] = true }
+
+    -- Moves as much of the chunk as destName will take. pushItems
+    -- returning 0 means destName is full (or the slot changed under us),
+    -- so move on.
+    local function pushInto(destName)
+        if not chestsByName[destName] then
+            return
+        end
+
+        for slot, item in pairs(sourceItems) do
+            if remainingToMove <= 0 then
+                break
+            end
+
+            if item.name == itemName and item.count > 0 then
+                local justMoved = sourceChest.pushItems(destName, slot, math.min(remainingToMove, item.count))
+
+                if justMoved == 0 then
+                    break
+                end
+
+                item.count = item.count - justMoved
+                remainingToMove = remainingToMove - justMoved
+                moved = moved + justMoved
+                touched[destName] = true
+            end
+        end
+    end
+
+    -- Is any of this color still in the source chest?
+    local function hasWoolLeft()
+        for _, item in pairs(sourceItems) do
+            if item.name == itemName and item.count > 0 then
+                return true
+            end
+        end
+
+        return false
+    end
+
+    for _, backupName in ipairs(lists.backup) do
+        if remainingToMove <= 0 then
+            break
+        end
+
+        pushInto(backupName)
+    end
+
+    if remainingToMove > 0 and hasWoolLeft() then
+        -- nil here means no spare chest -- the player needs to connect
+        -- more backup chests.
+        local chosen = claimBackupChestFor(itemName)
+
+        if chosen then
+            pushInto(chosen)
+
+            if not touched[chosen] then
+                -- Don't leave a just-claimed chest reserved but empty.
+                removeFromList(lists.backup, chosen)
+            end
+        end
+    end
+
+    refreshTouchedChests(touched)
+
+    if moved > 0 then
+        logMessage(
+            "Rebalanced storage",
+            "Freed space in " .. chestName .. " (" .. WOOL_ITEM_TO_INFO[itemName].name .. ") -- moved " ..
+            moved .. " into backup storage"
+        )
+        saveChestData()
+    end
+
+    return moved
+end
+
+-- Each main chest is its own hopper-fed bank, so every one is checked and
+-- relieved independently in the same pass -- one chest being full (or
+-- failing) never holds up another. Call via withStorageLock
+-- (rebalanceAllColors does).
 local function rebalanceColor(itemName)
     local lists = chest_wool_data[itemName]
 
@@ -789,99 +879,29 @@ local function rebalanceColor(itemName)
         return 0
     end
 
+    local totalMoved = 0
+
     for _, chestName in ipairs(lists.main) do
         local sourceChest = chestsByName[chestName]
-        -- pcall: a main chest that's gone missing shouldn't stop the rest.
-        local okFull, nearlyFull = false, false
 
         if sourceChest then
-            okFull, nearlyFull = pcall(isChestNearlyFull, sourceChest)
-        end
-
-        if okFull and nearlyFull then
-            local sourceItems = sourceChest.list()
-            local remainingToMove = REBALANCE_CHUNK
-            local touched = { [chestName] = true }
-
-            -- Moves as much of the chunk as destName will take; returns
-            -- the amount moved. pushItems returning 0 means destName is
-            -- full (or the slot changed under us), so move on.
-            local function pushInto(destName)
-                if not chestsByName[destName] then
-                    return 0
+            local ok, result = pcall(function()
+                if isChestNearlyFull(sourceChest) then
+                    return relieveMainChest(itemName, lists, chestName, sourceChest)
                 end
 
-                local movedHere = 0
+                return 0
+            end)
 
-                for slot, item in pairs(sourceItems) do
-                    if remainingToMove <= 0 then
-                        break
-                    end
-
-                    if item.name == itemName and item.count > 0 then
-                        local justMoved = sourceChest.pushItems(destName, slot, math.min(remainingToMove, item.count))
-                        item.count = item.count - justMoved
-                        remainingToMove = remainingToMove - justMoved
-                        movedHere = movedHere + justMoved
-
-                        if justMoved == 0 then
-                            break
-                        end
-                    end
-                end
-
-                if movedHere > 0 then
-                    touched[destName] = true
-                end
-
-                return movedHere
+            if ok then
+                totalMoved = totalMoved + result
+            else
+                logMessage("Rebalance error", "Could not rebalance " .. chestName .. ": " .. tostring(result))
             end
-
-            local moved = 0
-            local destDescription = "existing backup chest(s)"
-
-            for _, backupName in ipairs(lists.backup) do
-                if remainingToMove <= 0 then
-                    break
-                end
-
-                moved = moved + pushInto(backupName)
-            end
-
-            if moved == 0 then
-                local chosen = claimBackupChestFor(itemName)
-
-                if not chosen then
-                    -- Nothing we can do without a spare chest -- the player
-                    -- needs to connect more backup chests.
-                    return 0
-                end
-
-                moved = pushInto(chosen)
-                destDescription = "new chest " .. chosen
-
-                if moved == 0 then
-                    -- Don't leave a just-claimed chest reserved but empty.
-                    removeFromList(lists.backup, chosen)
-                end
-            end
-
-            refreshTouchedChests(touched)
-
-            if moved > 0 then
-                logMessage(
-                    "Rebalanced storage",
-                    "Freed space for " .. WOOL_ITEM_TO_INFO[itemName].name .. " -- moved " ..
-                    moved .. " into " .. destDescription
-                )
-                saveChestData()
-            end
-
-            return moved
         end
     end
 
-    return 0
+    return totalMoved
 end
 
 -- Unassigns any backup chest that's completely empty, across every color
