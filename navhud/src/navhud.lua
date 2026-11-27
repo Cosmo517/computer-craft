@@ -70,6 +70,7 @@ local C = {
   CHAT_MAX_QUEUE = 2,     -- chat replies waiting for the Chat Box cooldown (newest kept)
   CHAT_EXPIRE_SECS = 4,   -- a chat reply not sent within this long is dropped (the HUD toast has it)
   CHAT_TRY_SECS = 0.5,    -- at most one send attempt this often
+  HELP_GIVE_UP_SECS = 20, -- stop sending help if the chat box keeps refusing a line this long
   CHAT_DEDUPE_SECS = 0.5, -- the same message from the same player within this time is a duplicate event
   TOAST_SECS = 6,         -- HUD message lifetime
   TOAST_LINES = 3,        -- HUD messages shown at once (newest)
@@ -162,6 +163,7 @@ local editMode = false
 local editUser = nil        -- lowerName of who turned edit view on (used if nobody navigates)
 local editUserName = nil    -- the same player's chat name (for replies)
 local outbox = {}           -- pending chat replies (at most CHAT_MAX_QUEUE)
+local helpQueue = {}        -- help lines waiting to be sent, chat only, to whoever asked
 local toasts = {}           -- HUD messages: { text, expires }
 local drawn = {}            -- ids drawn by the per-frame renderer last frame
 local editDrawn = {}        -- ids drawn by the edit view
@@ -293,7 +295,25 @@ local function reply(user, msg, toastMsg, keep)
   os.queueEvent("navhud_chat") -- wake chatLoop
 end
 
--- Try to send the oldest queued reply (at most one attempt per CHAT_TRY_SECS).
+-- Help goes only to the player who asked: one chat message per command, never
+-- on the shared HUD. The lines wait their turn behind ordinary replies and don't
+-- expire. Asking again restarts that player's list.
+local function dropHelp(user)
+  for i = #helpQueue, 1, -1 do
+    if helpQueue[i].user == user then table.remove(helpQueue, i) end
+  end
+end
+
+local function sendHelp(user, lines)
+  print("> " .. user .. ": help (" .. #lines .. " messages)")
+  if not chatBox then return end
+  dropHelp(user)
+  for _, line in ipairs(lines) do helpQueue[#helpQueue + 1] = { user = user, msg = line } end
+  os.queueEvent("navhud_chat") -- wake chatLoop
+end
+
+-- Try to send the oldest queued reply, else the next help line (at most one
+-- attempt per CHAT_TRY_SECS).
 -- Refused (cooldown) -> stays queued until it expires; expired -> dropped.
 -- Runs in chatLoop: the send blocks this coroutine only, and while it blocks
 -- the main loop may change `outbox`, so the sent message is removed by identity.
@@ -305,15 +325,26 @@ local function flushOutbox()
     print("(chat reply dropped, too old: " .. outbox[1].msg .. ")")
     table.remove(outbox, 1)
   end
-  if not outbox[1] or now - lastChatTry < C.CHAT_TRY_SECS then return false end
+  local queue = outbox[1] and outbox or helpQueue
+  local m = queue[1]
+  if not m or now - lastChatTry < C.CHAT_TRY_SECS then return false end
   lastChatTry = now
-  local m = outbox[1]
   local ok, res, why = pcall(chatBox.sendMessageToPlayer, m.msg, m.user, C.CHAT_PREFIX)
-  if ok and not res and why then return true end -- refused: try again later (until it expires)
+  if ok and not res and why then -- refused: try again later
+    -- replies expire above; help gives up only if one line is refused for a long time
+    m.firstRefused = m.firstRefused or now
+    if queue == helpQueue and now - m.firstRefused > C.HELP_GIVE_UP_SECS then
+      print("(help for " .. m.user .. " dropped: " .. tostring(why) .. ")")
+      dropHelp(m.user)
+    end
+    return true
+  end
   if not ok then print("Chat send failed: " .. tostring(res)) end
-  for i = #outbox, 1, -1 do if outbox[i] == m then table.remove(outbox, i) end end
+  for i = #queue, 1, -1 do if queue[i] == m then table.remove(queue, i) end end
   local dbg = rawget(_G, "NAVHUD_DEBUG") -- test-harness hook only
-  if dbg then dbg.sentAges = dbg.sentAges or {}; dbg.sentAges[#dbg.sentAges + 1] = now - m.since end
+  if dbg and queue == outbox then
+    dbg.sentAges = dbg.sentAges or {}; dbg.sentAges[#dbg.sentAges + 1] = now - m.since
+  end
   return true
 end
 
@@ -577,14 +608,58 @@ end
 ---------------------------------------------------------------------------
 -- Commands
 ---------------------------------------------------------------------------
--- One chat line (the Chat Box is slow); full help is in NAVHUD.md.
-local HELP = "!nav <place>|player <name>|off|list|status|check|edit [on|off]. Build: !nav record/stop, !wp [remove], " ..
-  "!dest [remove] <name>, !link [#a #b], !unlink, !undo, !redo. Radar: !radar help. HUD: !hud. Visits: !log. " ..
-  "Editing is for trusted players. All goggles show the last !nav user's route. See NAVHUD.md"
-local HELP_TOAST = "!nav <place>|off|list|check|edit, !wp, !dest, !undo - NAVHUD.md"
+-- One chat message per command (see sendHelp).
+local HELP = {
+  nav = {
+    "!nav <place> - go to a place (<site>:<place> for another site)",
+    "!nav off - stop navigating",
+    "!nav list - show all places",
+    "!nav status - graph and navigation status",
+    "!nav check - look for problems in the graph",
+    "!nav player <name> - follow a player (trusted)",
+    "!nav edit on|off - show the graph (trusted)",
+    "!nav record - record a trail as you walk (trusted)",
+    "!nav stop - stop recording (trusted)",
+    "!wp - drop a node where you stand (trusted)",
+    "!wp remove - remove the nearest node (trusted)",
+    "!dest <name> - name this spot (trusted)",
+    "!dest remove <name> - remove a place name (trusted)",
+    "!link [#a #b] - link two nodes (trusted)",
+    "!unlink [#a #b] - unlink two nodes (trusted)",
+    "!undo - undo the last graph change (trusted)",
+    "!redo - redo it (trusted)",
+    "!log - latest visitors (trusted)",
+    "!log strangers - latest strangers (trusted)",
+    "!log clear - empty the visit log (trusted)",
+    "!radar help - radar commands",
+    "!hud help - screen settings commands (trusted)",
+  },
+  radar = {
+    "!radar - radar status",
+    "!radar on - show the player panel",
+    "!radar off - hide the player panel",
+    "!radar demo - fake players for testing (trusted)",
+    "!radar demo off - remove the fake players (trusted)",
+    "!radar debug - print raw detector data on the computer",
+    "!base set <radius> [name] - make a base zone here (trusted)",
+    "!base remove [name] - delete a base zone (trusted)",
+    "!base list - show base zones",
+    "!trust <name> - trust a player (trusted)",
+    "!trust list - show trusted players",
+    "!untrust <name> - stop trusting a player (trusted)",
+    "!esp on|off - lines to players near a base (trusted)",
+  },
+  hud = {
+    "!hud - show the screen settings",
+    "!hud <status|card|radar|messages> on|off - show or hide a panel",
+    "!hud move <panel> <topleft|topright|bottomleft|bottomright|bottom>",
+    "!hud color <route|trusted|stranger> <name|RRGGBB|default>",
+    "!hud reset - back to the default screen",
+  },
+}
 
 local function cmdHelp(user)
-  reply(user, HELP, HELP_TOAST)
+  sendHelp(user, HELP.nav)
 end
 
 local function cmdStatus(user)
@@ -842,10 +917,6 @@ end
 ---------------------------------------------------------------------------
 -- Radar commands
 ---------------------------------------------------------------------------
-local RADAR_HELP = "Radar: !radar on|off|debug, !radar demo [off], !base set <radius> [name], !base remove [name], " ..
-  "!base list, !trust <name>|list, !untrust <name>, !esp [on|off]. Trusted-only: trust, base set/remove, esp, demo."
-
-
 -- After zones change: names that now exist twice within one site (never
 -- changed or lost; commands will ask which one is meant).
 local function dupNote()
@@ -934,7 +1005,7 @@ end
 
 local function cmdRadar(user, rest)
   local sub = rest:lower()
-  if sub == "help" then reply(user, RADAR_HELP, "!radar on|off|demo, !base set <r> [name], !trust, !esp"); return end
+  if sub == "help" then sendHelp(user, HELP.radar); return end
   radarUser = user:lower()
   if sub == "demo" or sub == "demo on" then return cmdDemo(user, false) end
   if sub == "demo off" then return cmdDemo(user, true) end
@@ -1003,16 +1074,18 @@ end
 
 -- !hud: HUD settings (trusted only), saved in hud.cfg.
 local function cmdHud(user, rest)
+  if rest:lower() == "help" then sendHelp(user, HELP.hud); return end
   local changed, msg = hudcfg.command(hud, rest)
   if changed then saveHud(); dirty = true end
   print(msg)
+  if msg == hudcfg.USAGE then reply(user, "That didn't work. Type !hud help."); return end
   local sub = (rest:match("^(%S+)") or ""):lower()
   if sub == "" or sub == "list" then
     local lines = hudcfg.listLines(hud)
     reply(user, msg, lines[1])
     for i = 2, #lines do addToast(user, lines[i]) end
   else
-    reply(user, msg, msg:sub(1, 6) == "Usage:" and "Usage: see the computer / NAVHUD.md" or nil)
+    reply(user, msg)
   end
 end
 
@@ -1577,7 +1650,7 @@ end
 -- Coroutine: sends queued chat replies (blocking main-thread calls live here).
 local function chatLoop()
   while true do
-    if chatBox and outbox[1] then
+    if chatBox and (outbox[1] or helpQueue[1]) then
       local ok, err = pcall(flushOutbox)
       if not ok then print("Chat loop error: " .. tostring(err)) end
       rawSleep(C.CHAT_TRY_SECS)

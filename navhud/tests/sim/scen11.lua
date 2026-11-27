@@ -129,8 +129,10 @@ function SCENARIO()
   check("radar on shows it", el("hud.radar.l1") ~= nil)
   say(S, "!radar debug"); tick(2)
   check("radar debug reply", toastHas("Raw detector data printed"), newestToast())
-  say(S, "!radar help"); tick(2)
-  check("radar help", chatHas(S, "^Radar: !radar on") or toastHas("!radar on|off"), newestToast())
+  say(S, "!radar help"); wait(15)
+  check("radar help arrives as separate chat messages",
+    chatHas(S, "^!radar %- radar status") and chatHas(S, "^!radar on %- show"))
+  check("radar help is not on the HUD", not toastHas("!radar on"), newestToast())
 
   -- navigation alongside the radar
   wear(S, 207.4, 64.0, -78.4, 0)

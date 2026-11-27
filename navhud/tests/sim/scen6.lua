@@ -44,12 +44,32 @@ function SCENARIO()
   tick(8)
   check("idle after toasts expire: no updates", MOCK.updates == u, MOCK.updates - u)
 
-  -- help is one chat line
+  -- help: one message per command, to the asker only, none on the shared HUD,
+  -- all delivered despite the slow chat box
+  wear("Alex", 5.5, 64, 5.5, 0)
   local before = #MOCK.chat
   say(P, "!nav help")
-  tick(12)
-  check("help is a single chat line", #MOCK.chat == before + 1, #MOCK.chat - before)
-  check("help toast is short", newestToast() and #newestToast() <= 60, newestToast())
+  tick(2)
+  check("help is not shown on the HUD", el("hud.msg.1") == nil)
+  say(P, "!nav status") -- an ordinary reply is not held up behind the help
+  tick(24)
+  local gotStatus = false
+  for i = before + 1, #MOCK.chat do if MOCK.chat[i].msg:find("nodes, ") then gotStatus = true end end
+  check("a reply during help still arrives", gotStatus)
+  tick(320) -- 80 s
+  local lines, onlyAsker, oneEach = 0, true, true
+  for i = before + 1, #MOCK.chat do
+    local m = MOCK.chat[i]
+    if m.msg:find("^!") then
+      lines = lines + 1
+      if m.user ~= P then onlyAsker = false end
+      if select(2, m.msg:gsub("!%a+ ", "")) > 1 then oneEach = false end
+    end
+  end
+  check("every help line delivered once", lines == 22, lines)
+  check("help went only to the asker", onlyAsker)
+  check("one command per message", oneEach)
+  unwear("Alex")
 
   -- two wearers: toasts carry the player's name
   wear("Alex", 5.5, 64, 5.5, 0)

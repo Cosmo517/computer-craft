@@ -3,6 +3,7 @@
 -- by running this scenario on the baseline commit (045b9c7) with
 -- HUD_DUMP_ONLY = true; now each snapshot is compared with it.
 -- (radar.db: Steve trusted, no zones; see run_all.py.)
+-- The "three toasts" snapshot was updated when "!nav help" stopped using the HUD.
 local S = "Steve"
 local snaps = {}
 local function snap(label)
@@ -35,7 +36,7 @@ function SCENARIO()
   say(S, "!nav edit off"); tick(1)
   wear(S, 0.5, 64, 40.5, 180); tick(2); snap("far from graph")
   wait(7); snap("toasts expired")
-  say(S, "!nav help"); tick(1); say(S, "!nav status"); tick(1); say(S, "!nav list"); tick(1); snap("three toasts")
+  say(S, "!nav status"); tick(1); say(S, "!nav list"); tick(1); snap("three toasts")
   say(S, "!nav off"); tick(2)
   wear(S, 10.5, 64, 0.5, 270)
   say(S, "!base set 60"); tick(2)

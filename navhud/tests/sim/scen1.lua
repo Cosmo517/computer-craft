@@ -10,8 +10,10 @@ function SCENARIO()
 
   say("Bob", "hello there") -- not a command
   say("Steve", "!nav help")
-  tick(4)
-  check("help reply is one line", chatHas("Steve", "^!nav <place>") and chatHas("Steve", "See NAVHUD.md"))
+  tick(60)
+  check("help: first command is its own message", chatHas("Steve", "^!nav <place> %- go to a place"))
+  check("help: last line arrives too", chatHas("Steve", "^!hud help %- "))
+  check("help never names a README", not chatHas("Steve", "NAVHUD%.md") and not chatHas("Steve", "README"))
 
   -- record an L-shaped corridor
   say("Steve", "!nav record")

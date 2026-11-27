@@ -44,10 +44,9 @@ hud.card.l1 text2d FFFFFF55 pos=-190,8 text=-> Storage anchor=1,0 layer=1
 hud.card.l2 text2d FFFFFFFF pos=-190,19 text=34 m anchor=1,0 layer=1
 hud.card.l3 text2d FF55FF55 pos=-190,30 text=>  right anchor=1,0 layer=1
 hud.card.l4 text2d FFFFAA00 pos=-190,41 text=Far from the graph (34 blocks) anchor=1,0 layer=1
-hud.msg.1 text2d FFFFFFFF pos=0,-86 text=!nav <place>|off|list|check|edit, !wp, !dest, !undo - NAV... anchor=0.5,1 layer=1
-hud.msg.2 text2d FFFFFFFF pos=0,-75 text=9 nodes, 8 links, 1 dests. Nav: Steve -> Storage. Edit: o... anchor=0.5,1 layer=1
-hud.msg.3 text2d FFFFFFFF pos=0,-64 text=Destinations: Storage anchor=0.5,1 layer=1
-hud.msg.bg rect2d 90000000 pos=-186,-89,186,-52 text=nil anchor=0.5,1 layer=0
+hud.msg.1 text2d FFFFFFFF pos=0,-75 text=9 nodes, 8 links, 1 dests. Nav: Steve -> Storage. Edit: o... anchor=0.5,1 layer=1
+hud.msg.2 text2d FFFFFFFF pos=0,-64 text=Destinations: Storage anchor=0.5,1 layer=1
+hud.msg.bg rect2d 90000000 pos=-186,-78,186,-52 text=nil anchor=0.5,1 layer=0
 hud.status text2d FFFFFFFF pos=4,4 text=NavHUD anchor=0,0 layer=0
 == radar demo
 hud.msg.1 text2d FFFFFFFF pos=0,-86 text=Navigation off. anchor=0.5,1 layer=1

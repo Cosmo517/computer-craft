@@ -24,7 +24,7 @@ Files: `navhud.lua` (the program), `navlib.lua`, `radarlib.lua`, `sitelib.lua`, 
 | `!nav off` | Stop navigating. |
 | `!nav list` | List destinations (grouped by site once there are base zones). |
 | `!nav status` | Graph size, who is navigating or recording, and your last node. |
-| `!nav help` | One-line help in chat (this file is the full help). |
+| `!nav help` | Sends the commands to your chat, one message per command. Only you get them. |
 | `!nav record` / `!nav stop` | Start/stop recording a trail. While recording, a node is dropped every 4 blocks you walk, linked to the previous one. |
 | `!wp` | Drop a node where you stand, linked to your last node. |
 | `!wp remove` | Remove the nearest node within 4 blocks. If it was in the middle of a corridor (exactly 2 links), its neighbours are joined. |
@@ -123,7 +123,7 @@ With an Advanced Peripherals Player Detector attached, NavHUD watches your base 
 | `!radar on` / `!radar off` | Show or hide the radar panel (on by default once a zone exists; not saved). | anyone |
 | `!radar` | Radar status. | anyone |
 | `!radar debug` | Print the detector's raw data on the computer, to check what it returns. | anyone |
-| `!radar help` | One-line radar help. | anyone |
+| `!radar help` | Sends the radar commands to your chat, one per message. | anyone |
 | `!radar demo` / `!radar demo off` | Demo mode with fake players, for testing alone (see below). | trusted |
 | `!log` / `!log strangers` / `!log clear` | Visit log (see below). | trusted |
 | `!esp on` / `!esp off` / `!esp` | Player outlines near your base. Off at every start; plain `!esp` toggles. | trusted |
