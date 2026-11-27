@@ -1,0 +1,132 @@
+
+---------- run 2026-11-24 23:35 ----------
+
+== TEST 1: API surface and call cost
+methods: clear, delete, drawItemIcon2D, drawItemIcon3D, drawLine2D, drawLine3D, drawRect2D, drawText2D, drawText3D, getAllElements, getWearers, setAnchor, setBillboard, setColor, setLabel, setLayer, setPosition, setText, update
+getWearers: 0.1 ms/call (n=10)
+drawLine3D: 0.0 ms/call (n=20)
+setPosition: 0.0 ms/call (n=20)
+setColor: 0.1 ms/call (n=20)
+update: 0.0 ms/call (n=5)
+delete: 0.0 ms/call (n=20)
+
+== TEST 2: Do 3D elements show through walls and ground?
+  Q: Which are visible THROUGH the wall? (e.g. 'beam yes, text no, diamond yes, red no', or 'all' / 'none')
+  A: none
+  Q: Is the beam hidden only where it passes inside the wall, hidden completely, or fully visible?
+  A: only when it passes into the wall
+  Q: Can you see the ore item, text and white line 2, 5 and 9 blocks BELOW you through the ground?
+  A: no
+
+== TEST 3: Visibility and text size vs distance
+
+---------- run 2026-11-24 23:46 ----------
+
+== TEST 1: API surface and call cost
+methods: clear, delete, drawItemIcon2D, drawItemIcon3D, drawLine2D, drawLine3D, drawRect2D, drawText2D, drawText3D, getAllElements, getWearers, setAnchor, setBillboard, setColor, setLabel, setLayer, setPosition, setText, update
+getWearers: 0.1 ms/call (n=10)
+drawLine3D: 0.0 ms/call (n=20)
+setPosition: 0.0 ms/call (n=20)
+setColor: 0.0 ms/call (n=20)
+update: 0.0 ms/call (n=5)
+delete: 0.0 ms/call (n=20)
+
+== TEST 2: Do 3D elements show through walls and ground?
+  Q: Which are visible THROUGH the wall? (e.g. 'beam yes, text no, diamond yes, red no', or 'all' / 'none')
+  A: no
+  Q: Is the beam hidden only where it passes inside the wall, hidden completely, or fully visible?
+  A: only where it passes into the wall
+  Q: Can you see the ore item, text and white line 2, 5 and 9 blocks BELOW you through the ground?
+  A: no
+
+== TEST 3: Visibility and text size vs distance
+  Q: Farthest distance where the RED PILLAR is visible?
+  A: 100
+  Q: Farthest distance where the small white text is readable?
+  A: i dont see the white test at all
+  Q: Farthest distance where the yellow BIG text is readable?
+  A: I dont see the text at all
+  Q: Farthest distance where the diamond is visible?
+  A: 100
+  Q: Do things fade/shrink/pop out at some distance? Anything missing at 200?
+  A: i dont think i see the 200 distance one
+
+== TEST 4: Lines lying on the floor (z-fighting, thickness)
+  Q: Which lines are visible and solid? Any that flicker / look dotted or broken (z-fighting)?
+  A: all are visible. red i think has some z fighting *maybe* during movement with flickering, but not a ton
+  Q: How thick do lines look (hairline / 2-3 px / thick)? Same near you and far away?
+  A: hairline maybe 2-3 pixels
+  Q: Do they look fine when you walk along and view them from the side or at a low angle?
+  A: yes
+
+== TEST 5: Translucency (alpha) on 3D elements
+  Q: Do the lines get progressively fainter? Which is the faintest you can still see?
+  A: I dont see any text. lines do get fainter. line farthest to the right is the faintest, line 5
+  Q: Same question for the text.
+  A: no text
+
+== TEST 6: Wireframe boxes made of 12 lines
+  Q: Do both look like clean wireframe cubes (corners joined, all edges visible, all 12 present)?
+  A: yes
+
+== TEST 7: Stress: many lines
+N=10 draw=0ms update=0ms ok=true
+  Q: N=10: y/n/x/q ?
+  A: y
+N=50 draw=1ms update=0ms ok=true
+  Q: N=50: y/n/x/q ?
+  A: y
+N=100 draw=1ms update=0ms ok=true
+  Q: N=100: y/n/x/q ?
+  A: y
+N=250 draw=2ms update=1ms ok=true
+  Q: N=250: y/n/x/q ?
+  A: y
+N=500 draw=2ms update=0ms ok=true
+  Q: N=500: y/n/x/q ?
+  A: y
+N=1000 draw=5ms update=1ms ok=true
+  Q: N=1000: y/n/x/q ?
+  A: y
+N=2000 draw=11ms update=2ms ok=true
+  Q: N=2000: y/n/x/q ?
+  A: y
+
+== TEST 8: Mixed load: 50 billboard texts + 50 item models + 100 lines, then 10 s of updates
+  Q: With all 200 elements shown: smooth (y), laggy (n) or glitchy (x)?
+  A: y
+moving 20 texts: 21 cycles, avg 1 ms, worst 1 ms
+  Q: During the updates: smooth (y), stuttering (n), flickering (x)?
+  A: y
+
+== TEST 9: Tracking latency: does an overlay glued to your view keep up?
+max rate (sleep 0): 20.0 loops/s, 0 ms work per loop
+  Q: Did the green line trail BEHIND your view when turning/walking? How far (none / a bit / a lot)?
+  A: a bit
+fast (sleep 0.25): 4.1 loops/s, 0 ms work per loop
+  Q: Same question. Was it still usable?
+  A: still useable just noticable delay
+nav rate (sleep 0.5): 2.1 loops/s, 0 ms work per loop
+  Q: Same question. Would this be OK for a route line that is anchored in the WORLD (not your view)?
+  A: for a route line, yes
+
+== TEST 10: Two wearers on one controller (optional, needs a friend)
+  Q: Run this test? (y/n)
+  A: n
+
+== TEST 11: Range and chunk unloading
+max distance 0, loop ended: Terminated
+  Q: At what distance did the 2D counter stop updating or the HOME pillar disappear (or 'never')?
+  A: I will have this chunk loaded, so never
+  Q: In the other dimension (if tried), did the overlay still work?
+  A: same answer as above
+
+---------- run 2026-11-25 00:01 ----------
+
+== TEST 3: Visibility and text size vs distance
+TEST 3 ERROR: /drawtest.lua:47: No linked goggles are being worn.
+
+---------- run 2026-11-25 00:01 ----------
+
+== TEST 3: Visibility and text size vs distance
+TEST 3 ERROR: Terminated

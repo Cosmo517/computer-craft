@@ -1,0 +1,30 @@
+---------- navdiag run 00:29:32 ----------
+wearer GammerPro2000 at 207.4 64.0 -108.4 eyeY 65.62 yaw -179
+
+== A. 2D text, plain ids
+Q: Do you see A1 and A2? (y/n)
+A: y
+
+== B. 2D text, dotted ids (like navhud)
+Q: Do you see B1 and B2? (y/n)
+A: y
+
+== C. After setLabel('NavHUD')
+Q: Do you see C1 and are A/B still visible? (y/n)
+A: y
+
+== D. 3D lines on the floor ahead
+Q: Which lines do you see: green, yellow, both, none?
+A: both
+
+== E. Fading alpha (navhud's route style)
+Q: Do you see the magenta fading line? (y/n)
+A: y
+
+== F. Billboard label + pole at a destination
+Q: Do you see the label and the pole? (label/pole/both/none)
+A: both
+
+== G. Rapid updates like navhud (4/s for 8 s, redrawing the same ids)
+Q: During the 8 seconds, did anything vanish or flicker? What?
+A: no

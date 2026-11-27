@@ -1,6 +1,3 @@
-# navhud has its own git repository
-navhud/
-
 .venv/
 __pycache__/
 
