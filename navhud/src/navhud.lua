@@ -1,3 +1,4 @@
+-- version: 1
 -- NavHUD: AR waypoint navigation and base radar for CC: AR goggles.
 -- Needs: an AR Controller and an Advanced Peripherals Chat Box attached to this
 -- computer; optional: an Advanced Peripherals Player Detector (radar).

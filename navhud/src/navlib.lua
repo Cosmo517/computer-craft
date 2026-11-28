@@ -1,3 +1,4 @@
+-- version: 1
 -- navlib: pure navigation logic for NavHUD (no peripheral calls).
 --
 -- Graph layout (this is also exactly what is saved to nav.db):

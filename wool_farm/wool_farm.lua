@@ -1,3 +1,4 @@
+-- version: 1
 --[[
     Wool Farm Management System
 
@@ -65,13 +66,144 @@
 local ButtonManager = require("ButtonManager")
 
 ------------------------------------------------------------------
--- CONFIG: special-purpose chests (peripheral names). These are never
--- used for wool storage -- ignore_chests below is built from them.
+-- CONFIG: special-purpose chests (peripheral names), read from wool.cfg.
+-- These are never used for wool storage -- ignore_chests below is built
+-- from them. There are no built-in names: with wool.cfg missing, broken or
+-- any chest left blank, the program says what to edit and stops (a normal
+-- exit, so it is not restarted) before touching any chest or data. A name
+-- that is not a connected inventory makes it wait (see below).
 ------------------------------------------------------------------
 
-local retrieveChestName = "minecraft:chest_4" -- retrieved wool is delivered here
-local depositChestName = "minecraft:chest_5"  -- player puts wool to deposit here
-local shearsChestName = "minecraft:chest_38"  -- spare shears for the dispensers
+local CONFIG_FILE = "wool.cfg"
+local CHESTS = {
+    { key = "retrieve", what = "retrieved wool is delivered here" },
+    { key = "deposit", what = "player puts wool to deposit here" },
+    { key = "shears", what = "spare shears for the dispensers" },
+}
+
+-- How to find a chest's peripheral name (CC:Tweaked: right-clicking a wired
+-- modem toggles it, so on a connected one the click disconnects the chest).
+local HOW_TO_FIND = {
+    "Find a name: right-click the chest's wired modem",
+    "(chat shows it). If the modem was already on,",
+    "that click turns it OFF: right-click it again to",
+    "reconnect. Few devices? peripherals lists them.",
+}
+local CHECK_SECONDS = 5 -- how often a missing chest is looked for again
+
+-- The chest names, or nil and the lines to show.
+local function loadChestConfig()
+    local howTo = {
+        HOW_TO_FIND[1], HOW_TO_FIND[2], HOW_TO_FIND[3], HOW_TO_FIND[4],
+        "Then run wool_farm again (or reboot).",
+    }
+    if not fs.exists(CONFIG_FILE) then
+        local lines = {
+            "wool_farm: " .. CONFIG_FILE .. " not found. Create it",
+            "(edit " .. CONFIG_FILE .. ") with your three special chests:",
+            '  return { retrieve = "...", deposit = "...",',
+            '           shears = "..." }',
+        }
+        for _, l in ipairs(howTo) do lines[#lines + 1] = l end
+        return nil, lines
+    end
+    local function broken(why)
+        return nil, { "wool_farm: " .. CONFIG_FILE .. " is broken:", "  " .. why,
+            "Fix it (edit " .. CONFIG_FILE .. "), then run wool_farm again." }
+    end
+    local handle = fs.open(CONFIG_FILE, "r")
+    if not handle then return broken("it cannot be read") end
+    local text = handle.readAll() or ""
+    handle.close()
+    local fn, err = load(text, "=" .. CONFIG_FILE, "t", {})
+    if not fn then return broken(tostring(err)) end
+    local ok, cfg = pcall(fn)
+    if not ok then return broken(tostring(cfg)) end
+    if type(cfg) ~= "table" then return broken("it must return a table") end
+    local known = {}
+    for _, c in ipairs(CHESTS) do known[c.key] = true end
+    for key in pairs(cfg) do
+        if not known[key] then return broken("unknown setting " .. tostring(key)) end
+    end
+    local unset = {}
+    for _, c in ipairs(CHESTS) do
+        local v = cfg[c.key]
+        if v ~= nil and type(v) ~= "string" then return broken(c.key .. " must be a chest name in quotes") end
+        if v == nil or v == "" then unset[#unset + 1] = "  " .. c.key .. ": " .. c.what end
+    end
+    if #unset > 0 then
+        local lines = { "wool_farm: set these chests in " .. CONFIG_FILE .. " first:" }
+        for _, l in ipairs(unset) do lines[#lines + 1] = l end
+        lines[#lines + 1] = "Type each chest's peripheral name between the"
+        lines[#lines + 1] = "quotes (edit " .. CONFIG_FILE .. "), like this:"
+        lines[#lines + 1] = '  retrieve = "minecraft:chest_12",'
+        for _, l in ipairs(howTo) do lines[#lines + 1] = l end
+        return nil, lines
+    end
+    return cfg
+end
+
+local chestConfig, configProblem = loadChestConfig()
+if not chestConfig then
+    for _, line in ipairs(configProblem) do print(line) end
+    return
+end
+
+-- One line per configured chest that is not on the network or is not an
+-- inventory (only reads peripheral names and types: no chest is used).
+local function chestProblems()
+    local lines = {}
+    for _, c in ipairs(CHESTS) do
+        local name = chestConfig[c.key]
+        local why
+        if not peripheral.isPresent(name) then
+            why = "not found"
+        else
+            why = "not a chest"
+            for _, t in ipairs({ peripheral.getType(name) }) do
+                if t == "inventory" then why = nil end
+            end
+        end
+        if why then lines[#lines + 1] = "  " .. c.key .. " = " .. name .. ": " .. why end
+    end
+    return lines
+end
+
+-- Waits until all three are there: after a chunk or server restart a chest
+-- can be missing for a moment, so this never gives up. Ctrl+T stops it
+-- (a normal exit, so the updater does not restart it).
+do
+    local shown = nil
+    while true do
+        local problems = chestProblems()
+        if #problems == 0 then break end
+        local text = table.concat(problems, "\n")
+        if text ~= shown then -- print again only when something changed
+            shown = text
+            print("wool_farm: waiting for these chests in " .. CONFIG_FILE .. ":")
+            for _, l in ipairs(problems) do print(l) end
+            print("Not found: is its modem on? A chest can also")
+            print("be missing for a moment after a restart.")
+            print("A wrong name: Ctrl+T, edit " .. CONFIG_FILE .. ",")
+            print("then run wool_farm again (or reboot).")
+            for _, l in ipairs(HOW_TO_FIND) do print(l) end
+            print("Checking every " .. CHECK_SECONDS .. " s (Ctrl+T to stop).")
+        end
+        local timer = os.startTimer(CHECK_SECONDS)
+        while true do
+            local ev, a = os.pullEventRaw()
+            if ev == "terminate" then
+                print("wool_farm stopped.")
+                return
+            end
+            if (ev == "timer" and a == timer) or ev == "peripheral" then break end
+        end
+    end
+    if shown then print("wool_farm: all chests found, starting.") end
+end
+local retrieveChestName = chestConfig.retrieve -- retrieved wool is delivered here
+local depositChestName = chestConfig.deposit   -- player puts wool to deposit here
+local shearsChestName = chestConfig.shears     -- spare shears for the dispensers
 
 -- Chests to never touch or consider for wool storage.
 local ignore_chests = {
@@ -1506,8 +1638,8 @@ local function updateRetrieveInfo()
 end
 
 ------------------------------------------------------------------
--- EVENTS (registered before ButtonManager.load() -- see the README's
--- note on load()'s event re-firing requiring this order)
+-- EVENTS (registered before ButtonManager.load(): load() re-fires each
+-- restored control's event, so the handlers must already exist)
 ------------------------------------------------------------------
 
 ButtonManager.on("tabs", "tabChanged", function()

@@ -1,3 +1,4 @@
+-- version: 1
 local args             = { ... } -- `super_smelter setup` re-runs the chest picker
 local CONFIG_FILE      = "smelter.cfg"
 local SETUP_FILE       = "smelter_setup" -- chest/monitor names chosen by the setup wizard

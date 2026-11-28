@@ -1,4 +1,4 @@
--- hublib_test.lua: every hub rule of spec 4.1, Active rules, title colour,
+-- hublib_test.lua: every hub rule (status_hub/README.md), Active rules, title colour,
 -- eviction, persistence, junk, goggle line selection. Fed with real notify.lua
 -- snapshots (SIM.newSender) wherever a sender can produce the case.
 dofile(package.path:match("^(.-)/%?%.lua") .. "/simlib.lua")
@@ -569,7 +569,7 @@ do
     check("detail lines", d[1][1] == "Source: smelter (computer 98)" and d[2][1]:find("CRIT", 1, true) and d[4][1] == "Out of fuel")
 end
 
--- Playtest 1 rulings (spec revision 4) -------------------------------------------------------------------
+-- Playtest 1 rulings -------------------------------------------------------------------------------------
 do -- D1: crit never flood-limited; info and warn have separate budgets
     local h = H.new(SIM.now)
     local S = sender("flood", 11)

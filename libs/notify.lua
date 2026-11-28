@@ -1,3 +1,4 @@
+-- version: 1
 -- notify.lua: post base status notifications to the status hub.
 --
 -- Include in every program (works even when this file is missing):
@@ -8,7 +9,7 @@
 --   end
 --   notify.setup("smelter")
 --
--- API (see status_hub/README.md and docs/features/base-status-hub.md):
+-- API (see status_hub/README.md):
 --   notify.info/warn/crit(title, detail, opts)   events; opts = { hud = false }
 --   notify.raise(key, "warn"|"crit", title, detail), notify.clear(key)   conditions
 --   notify.loop()  never returns (add to parallel.waitForAny), or notify.tick() at least every 1 s
@@ -65,7 +66,7 @@ local function programDir()
         local ok, p = pcall(shell.getRunningProgram)
         if ok and type(p) == "string" then return fs.getDir(p) end
     end
-    return "" -- the installer puts everything in the computer's root
+    return "" -- the updater puts everything in the computer's root
 end
 
 -- found: the file exists. problem: nil, or what is wrong with it (the

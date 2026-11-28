@@ -1,3 +1,4 @@
+-- version: 1
 -- navstore: NavHUD's file handling (safe writes, loading with recovery, backups).
 -- Uses the CC fs API only; what the files contain is up to the callers.
 

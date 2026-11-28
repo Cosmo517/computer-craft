@@ -1,4 +1,4 @@
-# Playtest 1 rulings (spec revision 4): A21 and the new A16 checks (D5a, D7a, D7b, D10a), D9a.
+# Playtest 1 rulings: A21 and the new A16 checks (D5a, D7a, D7b, D10a), D9a.
 start
 
 # A21 / D2a: a one-shot script sending three warns in a row: all three arrive

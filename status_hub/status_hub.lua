@@ -1,3 +1,4 @@
+-- version: 1
 -- status_hub.lua: base status hub. Collects notifications from notify.lua
 -- senders, shows them on an advanced monitor (4x3 or larger) and sends the
 -- goggle alert lines to NavHUD on channel + 1.

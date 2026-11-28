@@ -1,6 +1,6 @@
 """Run every NavHUD test on throw-away copies.
 
-usage:  python tests/run_all.py [name ...]      (names: navtest radartest startup scen1 ... ; default all)
+usage:  python tests/run_all.py [name ...]      (names: navtest radartest scen1 ... ; default all)
         python tests/run_all.py -v scen3          (print the full output of each run)
 
 * Creates <repo>/.venv with lupa (real Lua 5.1 + LuaJIT) the first time.
@@ -48,7 +48,6 @@ def fresh_dir():
     for f in os.listdir(TESTS):
         if f.endswith(".lua"):
             shutil.copy(os.path.join(TESTS, f), d)
-    shutil.copy(os.path.join(SIM, "startup_test.lua"), d)
     return d
 
 
@@ -128,7 +127,7 @@ def main():
     ensure_lupa()
     args = [a for a in sys.argv[1:] if a != "-v"]
     verbose = "-v" in sys.argv[1:]
-    all_names = ["navtest", "radartest", "startup"] + scenario_names()
+    all_names = ["navtest", "radartest"] + scenario_names()
     extra_units = sorted(f[:-4] for f in os.listdir(TESTS) if f.endswith("test.lua") and f[:-4] not in all_names)
     all_names = all_names[:2] + extra_units + all_names[2:]
     names = args or all_names
@@ -140,9 +139,6 @@ def main():
                 setup_scen(name, d)
                 code, out = run_lua(d, "navhud.lua", ["mockcc.lua", "mock_sched.lua", name + ".lua", "strict.lua"], "luajit")
                 ok, summ, bad = judge(code, out, r"SCENARIO: (\d+) passed, (\d+) failed")
-            elif name == "startup":
-                code, out = run_lua(d, "startup_test.lua", [])  # sets fake shell/sleep globals: no strict
-                ok, summ, bad = judge(code, out, r"(\d+) passed, (\d+) failed")
             else:
                 code, out = run_lua(d, name + ".lua", ["strict.lua"])
                 ok, summ, bad = judge(code, out, r"(\d+) passed, (\d+) failed")

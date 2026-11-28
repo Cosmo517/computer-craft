@@ -1,3 +1,4 @@
+-- version: 1
 -- radarlib: pure logic for the NavHUD player radar (no peripheral calls).
 --
 -- A "player" here is a normalized table { name, x, y, z, dim, yaw } built from

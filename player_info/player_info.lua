@@ -1,16 +1,144 @@
+-- version: 1
 -- Player Info utility. Requires Advanced Peripherals (chat box + player detector).
 
--- Peripherals
-local chatbox = peripheral.wrap("left")
-local detector = peripheral.wrap("right")
+-- Settings: player_info.cfg (optional; a missing file means these defaults).
+-- A broken file stops the program with a message (a normal exit).
+local CONFIG_FILE = "player_info.cfg"
+local DEFAULTS = {
+    chatBox = "",              -- peripheral name; "" = find it automatically
+    playerDetector = "",       -- peripheral name; "" = find it automatically
+    chatPrefix = "Player Info",
+    chatBrackets = "[]",       -- exactly 2 characters; "" = the Advanced Peripherals default
+    chatBracketColor = "",     -- "" = the Advanced Peripherals default
+    chatRange = 0,             -- blocks; 0 = the Advanced Peripherals default
+    chatUtf = false,
+    trackInterval = 30,        -- seconds between position checks
+}
 
--- Constants
-local chat_prefix = "Player Info"
-local chat_brackets = "[]"
-local chat_bracket_color = nil
-local chat_range = nil
-local chat_utf_support = nil
-local track_interval = 30
+-- The settings, or nil and the lines to show.
+local function loadSettings()
+    local cfg = {}
+    for k, v in pairs(DEFAULTS) do cfg[k] = v end
+    if not fs.exists(CONFIG_FILE) then return cfg end
+    local function broken(why)
+        return nil, { "player_info: " .. CONFIG_FILE .. " is broken:", "  " .. why,
+            "Fix it (edit " .. CONFIG_FILE .. "), or delete it to",
+            "use the defaults. Then run player_info again." }
+    end
+    local h = fs.open(CONFIG_FILE, "r")
+    if not h then return broken("it cannot be read") end
+    local text = h.readAll() or ""
+    h.close()
+    local fn, err = load(text, "=" .. CONFIG_FILE, "t", {})
+    if not fn then return broken(tostring(err)) end
+    local ok, t = pcall(fn)
+    if not ok then return broken(tostring(t)) end
+    if type(t) ~= "table" then return broken("it must return a table") end
+    for k, v in pairs(t) do
+        if DEFAULTS[k] == nil then return broken("unknown setting " .. tostring(k)) end
+        if type(v) ~= type(DEFAULTS[k]) then return broken(k .. " must be a " .. type(DEFAULTS[k])) end
+        cfg[k] = v
+    end
+    if cfg.chatRange < 0 then return broken("chatRange must be 0 or more") end
+    if cfg.trackInterval <= 0 then return broken("trackInterval must be more than 0") end
+    -- Advanced Peripherals refuses any other length (and then sends nothing).
+    -- It counts Java chars: bytes, or with chatUtf the UTF-16 units of the
+    -- decoded text (one per UTF-8 character, two for a 4-byte one, e.g. emoji).
+    local brackets = cfg.chatBrackets
+    local length = #brackets
+    if cfg.chatUtf then
+        length = #brackets:gsub("[\128-\191]", "") + #brackets:gsub("[^\240-\247]", "")
+    end
+    if brackets ~= "" and length ~= 2 then
+        return broken('chatBrackets must be 2 characters, e.g. "[]"')
+    end
+    return cfg
+end
+
+local settings, settingsProblem = loadSettings()
+if not settings then
+    for _, line in ipairs(settingsProblem) do print(line) end
+    return
+end
+
+-- Peripherals: on any side or over a wired network. Advanced Peripherals
+-- names the types chat_box / player_detector (older versions: chatBox /
+-- playerDetector).
+local KINDS = {
+    { key = "chatBox", label = "Chat Box", plural = "Chat Boxes", types = { chat_box = true, chatBox = true } },
+    { key = "playerDetector", label = "Player Detector", plural = "Player Detectors", types = { player_detector = true, playerDetector = true } },
+}
+
+local function isKind(name, kind)
+    for _, t in ipairs({ peripheral.getType(name) }) do
+        if kind.types[t] then return true end
+    end
+    return false
+end
+
+-- The peripheral, or nil, "wait" or "stop", and the lines to show.
+local function findPeripheral(kind)
+    local want = settings[kind.key]
+    if want ~= "" then
+        if not peripheral.isPresent(want) then
+            return nil, "wait", { "player_info: no peripheral named " .. want,
+                "(" .. kind.key .. " in " .. CONFIG_FILE .. ")." }
+        end
+        if not isKind(want, kind) then
+            return nil, "stop", { "player_info: " .. want .. " is not a " .. kind.label .. ".",
+                "Fix " .. kind.key .. " (edit " .. CONFIG_FILE .. "), or",
+                "set it to \"\" to find it automatically." }
+        end
+        return peripheral.wrap(want)
+    end
+    local found = {}
+    for _, name in ipairs(peripheral.getNames()) do
+        if isKind(name, kind) then found[#found + 1] = name end
+    end
+    if #found == 1 then return peripheral.wrap(found[1]) end
+    if #found == 0 then
+        return nil, "wait", { "player_info: no " .. kind.label .. " found.",
+            "Attach one (on a side or by wired modem)." }
+    end
+    table.sort(found)
+    return nil, "stop", { "player_info: " .. #found .. " " .. kind.plural .. " found:",
+        "  " .. table.concat(found, ", "),
+        "Pick one: set " .. kind.key .. " = \"<name>\" in",
+        CONFIG_FILE .. " (edit " .. CONFIG_FILE .. ")." }
+end
+
+local chatbox, detector
+while true do
+    local cb, cbHow, cbLines = findPeripheral(KINDS[1])
+    local pd, pdHow, pdLines = findPeripheral(KINDS[2])
+    local stop = (cbHow == "stop" and cbLines) or (pdHow == "stop" and pdLines)
+    if stop then
+        for _, line in ipairs(stop) do print(line) end
+        return
+    end
+    if cb and pd then
+        chatbox, detector = cb, pd
+        break
+    end
+    for _, line in ipairs(cbLines or pdLines) do print(line) end
+    print("Waiting for it (Ctrl+T to stop).")
+    while true do -- until something is attached
+        local ev = os.pullEventRaw()
+        if ev == "terminate" then
+            print("player_info stopped.")
+            return
+        end
+        if ev == "peripheral" then break end
+    end
+end
+
+-- Chat settings, as Advanced Peripherals takes them (nil = its default)
+local chat_prefix = settings.chatPrefix
+local chat_brackets = settings.chatBrackets ~= "" and settings.chatBrackets or nil
+local chat_bracket_color = settings.chatBracketColor ~= "" and settings.chatBracketColor or nil
+local chat_range = settings.chatRange > 0 and settings.chatRange or nil
+local chat_utf_support = settings.chatUtf or nil
+local track_interval = settings.trackInterval
 
 -- File names
 local player_data_file = "player_data.txt"

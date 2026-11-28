@@ -1,4 +1,4 @@
-# Regression tests for playtest 1 bugs (B2-B10). See docs/playtests/base-status-hub-phase1.md.
+# Regression tests for playtest 1 bugs (B2-B10).
 
 # B3: last heard is saved even when only heartbeats arrived, and kept over a restart
 start

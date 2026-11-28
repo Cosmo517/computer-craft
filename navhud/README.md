@@ -7,13 +7,12 @@ Peripherals Player Detector). Player documentation: [docs/NAVHUD.md](docs/NAVHUD
 ## Layout
 | Path | What |
 |---|---|
-| `src/` | The program as it runs on the computer: `navhud.lua` (entry point: peripherals, commands, drawing), pure logic modules `navlib.lua` (graph, routing), `radarlib.lua` (zones, trust, alerts, demo), `sitelib.lua` (sites = zones, per-site names), `hudcfg.lua` (HUD settings and layout), `visitlib.lua` (visit log), plus `navstore.lua` (safe file writes, loading, backups) and `startup.lua`. Tunables are the `C` table at the top of `navhud.lua`. |
-| `tests/navtest.lua`, `tests/*test.lua` | Unit tests for the pure modules. Also installed on the computer (run `navtest` etc. in game). |
+| `src/` | The program as it runs on the computer: `navhud.lua` (entry point: peripherals, commands, drawing), pure logic modules `navlib.lua` (graph, routing), `radarlib.lua` (zones, trust, alerts, demo), `sitelib.lua` (sites = zones, per-site names), `hudcfg.lua` (HUD settings and layout), `visitlib.lua` (visit log), plus `navstore.lua` (safe file writes, loading, backups). Tunables are the `C` table at the top of `navhud.lua`. |
+| `tests/navtest.lua`, `tests/*test.lua` | Unit tests for the pure modules. They also run in game if you copy them to the computer (`navtest` etc.). |
 | `tests/sim/` | Headless simulation: a fake CC environment (`mockcc.lua`, `mock_sched.lua` = CC's event/parallel model, AR controller, chat box, player detector) and full-program scenarios `scen*.lua`. |
 | `tests/sim/fixtures/` | Copies of real graph / radar files used by some scenarios, and `hud_golden.txt` (the baseline HUD, see `scen17.lua`). |
 | `tests/run_all.py` | Runs everything. |
-| `install.ps1` | Copies the program into a computer folder. |
-| `archive/` | Old one-off capability tests (not installed). |
+
 
 ## Test
 ```
@@ -24,13 +23,9 @@ The first run creates `.venv` with `lupa` (real Lua 5.1 / LuaJIT). Every run
 works on a fresh copy in a temp folder; tests never touch a Minecraft folder.
 
 ## Install
-```
-powershell -ExecutionPolicy Bypass -File install.ps1 -WhatIf     # dry run
-powershell -ExecutionPolicy Bypass -File install.ps1             # default computer folder
-powershell -ExecutionPolicy Bypass -File install.ps1 -ComputerDir <folder>
-```
-It copies `src/*.lua`, `docs/NAVHUD.md` and the in-game tests. It never
-touches data files (`nav.db*`, `radar.db*`, `hud.cfg*`, `visits.db*`) and checks
-their hashes before and after. Overwritten files are backed up to
-`install-backups/<timestamp>/` (gitignored). Then restart NavHUD in game
-(Ctrl+T, then `navhud`, or reboot the computer).
+NavHUD is installed and kept up to date by the base updater (the
+`computercraft` repo's `README.md`): put the updater's `startup.lua` on the
+computer, reboot and choose `navhud`. It downloads the seven files in `src/`
+and never touches the data files (`nav.db*`, `radar.db*`, `hud.cfg*`,
+`visits.db*`). The updater also starts NavHUD at boot and restarts it 5 s
+after a crash.

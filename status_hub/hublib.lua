@@ -1,6 +1,7 @@
+-- version: 1
 -- hublib.lua: pure logic of the base status hub (no peripherals, no clock:
 -- every function that needs the time takes `now`, in epoch milliseconds).
--- Rules: docs/features/base-status-hub.md, section 4.1 and 5.
+-- Rules: as described in status_hub/README.md ("Using the monitor").
 local M = {}
 
 -- Tunables -------------------------------------------------------------------
@@ -405,7 +406,7 @@ function M.summary(h, now)
     return { crit = crit, warn = warn, known = known, monitored = monitored, online = online, color = color, text = text, full = h.full }
 end
 
--- Goggle lines (section 6.1).
+-- Goggle lines: the unacknowledged warnings and critical alerts sent to NavHUD.
 function M.hudLines(h, now)
     local cand = {}
     for _, r in ipairs(h.state.records) do

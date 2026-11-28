@@ -1,3 +1,4 @@
+-- version: 1
 -- hudcfg: HUD settings for NavHUD (pure logic, no peripheral calls).
 --
 -- cfg = { elements = { [name] = { on = bool, corner = corner } },

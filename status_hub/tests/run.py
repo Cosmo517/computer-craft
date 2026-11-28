@@ -3,7 +3,7 @@
 usage:  python status_hub/tests/run.py [name ...]     (default: all)
         python status_hub/tests/run.py -v hublib_test (print full output)
 
-names: notify_test hublib_test hubsend_test buttonmanager_test startup_test ui_<script> install
+names: notify_test hublib_test hubsend_test buttonmanager_test ui_<script>
 
 * Uses lupa (real Lua 5.1 / LuaJIT). If the current Python has no lupa, it
   re-runs itself with navhud/.venv (create that with navhud/tests/run_all.py).
@@ -88,37 +88,27 @@ def judge(code, out):
     return not bad, summ, bad
 
 
-def run_install_test():
-    script = os.path.join(HERE, "install_test.ps1")
-    p = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script],
-                       capture_output=True, text=True, encoding="utf-8", errors="replace")
-    return p.returncode, p.stdout + p.stderr
-
-
 def main():
     ensure_lupa()
     args = [a for a in sys.argv[1:] if a != "-v"]
     verbose = "-v" in sys.argv[1:]
-    names = args or (["notify_test", "hublib_test", "hubsend_test", "buttonmanager_test", "startup_test"] + ui_names() + ["install"])
+    names = args or (["notify_test", "hublib_test", "hubsend_test", "buttonmanager_test"] + ui_names())
     runs = []
     for name in names:  # every Lua test runs under LuaJIT (like Cobalt) and plain Lua 5.1
-        runs += [(name, None)] if name == "install" else [(name, "luajit"), (name, "lua51")]
+        runs += [(name, "luajit"), (name, "lua51")]
     failed = []
     for name, engine in runs:
-        label = name if engine in (None, "luajit") else name + " (lua5.1)"
-        if name == "install":
-            code, out = run_install_test()
-        else:
-            d = fresh_dir()
-            try:
-                if name.startswith("ui_"):
-                    shutil.copy(os.path.join(UI, name[3:] + ".txt"), os.path.join(d, "script.txt"))
-                    code, out = run_lua(d, "hubsim.lua", env_extra={"HUBSIM_SCRIPT": os.path.join(d, "script.txt")},
-                                        engine=engine)
-                else:
-                    code, out = run_lua(d, name + ".lua", ["strict.lua"] if name == "hublib_test" else [], engine=engine)
-            finally:
-                shutil.rmtree(d, ignore_errors=True)
+        label = name if engine == "luajit" else name + " (lua5.1)"
+        d = fresh_dir()
+        try:
+            if name.startswith("ui_"):
+                shutil.copy(os.path.join(UI, name[3:] + ".txt"), os.path.join(d, "script.txt"))
+                code, out = run_lua(d, "hubsim.lua", env_extra={"HUBSIM_SCRIPT": os.path.join(d, "script.txt")},
+                                    engine=engine)
+            else:
+                code, out = run_lua(d, name + ".lua", ["strict.lua"] if name == "hublib_test" else [], engine=engine)
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
         ok, summ, bad = judge(code, out)
         print("%-4s %-30s %s" % ("ok" if ok else "FAIL", label, summ))
         if verbose:

@@ -6,13 +6,11 @@ NavHUD shows a route through your base in AR goggles. You build a graph of waypo
 1. Put an **AR Controller** and an **Advanced Peripherals Chat Box** next to the computer (or connect them with modems).
 2. Link your goggles (right-click the controller while holding them) and wear them.
 3. Optional, for the radar: attach an **Advanced Peripherals Player Detector** to the computer. NavHUD also picks it up if you attach it later.
-4. On the computer, from its root folder:
-   - `navtest`, `radartest`, `sitetest`, `hudtest` and `visittest` check the logic. Each should end with `ALL TESTS PASSED`.
-   - `navhud` starts the program. It prints the graph size and whether it found the chat box. Press Ctrl+T to stop.
+4. On the computer, from its root folder, `navhud` starts the program. It prints the graph size and whether it found the chat box. Press Ctrl+T to stop.
 
-**Auto-start:** `startup.lua` starts NavHUD whenever the computer boots or its chunk reloads. If NavHUD crashes, it prints the error and restarts after 5 s. Ctrl+T stops it for good (also during the 5 s wait) until the next boot. To turn auto-start off, rename or delete `startup.lua`.
+**Auto-start:** `startup.lua` (the base updater, which also keeps NavHUD up to date) starts NavHUD whenever the computer boots or its chunk reloads. If NavHUD crashes, it prints the error and restarts after 5 s. Ctrl+T stops it for good (also during the 5 s wait) until the next boot. To turn auto-start off, rename or delete `startup.lua`.
 
-Files: `navhud.lua` (the program), `navlib.lua`, `radarlib.lua`, `sitelib.lua`, `hudcfg.lua` and `visitlib.lua` (logic), `navstore.lua` (file handling), `navtest.lua`, `radartest.lua`, `sitetest.lua`, `hudtest.lua` and `visittest.lua` (tests: each should end with `ALL TESTS PASSED`), `startup.lua` (auto-start), `nav.db` (the saved graph, rewritten after every change), `radar.db` (base zones and the trusted list), `hud.cfg` (HUD settings) and `visits.db` (the visit log).
+Files: `navhud.lua` (the program), `navlib.lua`, `radarlib.lua`, `sitelib.lua`, `hudcfg.lua` and `visitlib.lua` (logic), `navstore.lua` (file handling), `startup.lua` (the updater: updates and auto-start), `nav.db` (the saved graph, rewritten after every change), `radar.db` (base zones and the trusted list), `hud.cfg` (HUD settings) and `visits.db` (the visit log).
 
 **Backups:** each time NavHUD starts with a good `nav.db`, it copies it to `nav.db.bak1`. The older copies move to `nav.db.bak2` and `nav.db.bak3`. If `nav.db` is ever unreadable, it is moved to `nav.db.bad`, and NavHUD loads the newest readable backup (or starts empty if there is none). If a save fails (for example a full disk), the old `nav.db` stays as it was and NavHUD tries again every 30 s. To go back to a backup by hand: stop NavHUD, then `delete nav.db` and `copy nav.db.bak1 nav.db`.
 

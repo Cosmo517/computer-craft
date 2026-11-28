@@ -3,11 +3,11 @@
 A hub computer collects notifications from the other base programs and shows
 them on a monitor: what is wrong now (Active), what happened (History) and who
 is reporting (Sources). It also sends the unacknowledged warnings and critical
-alerts to NavHUD for the goggles. Design: `docs/features/base-status-hub.md`.
+alerts to NavHUD for the goggles.
 
-**Phase 1 (this build):** the hub, `notify.lua`, the `hubsend` test sender and
-the installer. The smelter, wool farm, player info and NavHUD do not send
-anything yet (phase 2), and NavHUD does not show alerts yet.
+**Phase 1 (this build):** the hub, `notify.lua` and the `hubsend` test sender.
+The smelter, wool farm, player info and NavHUD do not send anything yet
+(phase 2), and NavHUD does not show alerts yet.
 
 ## Files
 
@@ -15,7 +15,6 @@ anything yet (phase 2), and NavHUD does not show alerts yet.
 |---|---|
 | `status_hub.lua` | the hub program (monitor UI, modem, saving) |
 | `hublib.lua` | the hub's rules, no peripherals |
-| `startup.lua` | starts the hub when the computer boots; restarts it 5 s after a crash |
 | `hubsend.lua` | test tool: `hubsend warn "Title" "Detail"` (quotes around anything with spaces) |
 | `../libs/notify.lua` | the library every sender uses (and the hub, for the config). A one-shot script that never calls `notify.loop`/`tick` has every notification sent at once |
 | `../libs/ButtonManager.lua` | the UI library (shared with the wool farm) |
@@ -46,51 +45,31 @@ Create the same `basehub.cfg` on **every** computer (hub and senders), next to t
 - `key`: any text; messages with a different key are ignored. With an empty
   key the hub header shows `NO KEY`. The key is sent as plain text, so it only
   stops accidents and casual snooping.
-- Missing or broken file: channel 4210, empty key. The installer never creates
+- Missing or broken file: channel 4210, empty key. The updater never creates
   or changes this file.
 
 In game: `edit basehub.cfg`, type the line, Ctrl, Save, Exit.
 
 ## Install
 
-From the `computercraft` folder, in PowerShell. The computer folder is
-`...\saves\<world>\computercraft\computer\<id>` (run `id` on the computer to see
-its number). If the folder does not exist yet, create `basehub.cfg` in game
-first; that makes it.
+Install the hub with the updater (see `../README.md`): put the updater's
+`startup.lua` on the computer, reboot, choose `status_hub`. It downloads
+`notify.lua`, `ButtonManager.lua`, `hublib.lua` and `status_hub.lua` and keeps
+them up to date. Data files (`hub_state*`, `basehub.cfg`) are never written.
 
-```powershell
-# dry run first: shows what would be copied
-.\install.ps1 -Program hub -ComputerDir "C:\...\computercraft\computer\5" -WhatIf
-.\install.ps1 -Program hub -ComputerDir "C:\...\computercraft\computer\5"
+The `hubsend` test sender is not offered by the updater. To try it on another
+computer, fetch it and `notify.lua` from the release branch by hand:
 
-# the test sender, on a different computer
-.\install.ps1 -Program hubsend -ComputerDir "C:\...\computercraft\computer\6"
-```
-
-- It only copies to folders on this PC. For a remote server, copy the files
-  in game instead (`hub` needs `notify.lua`, `ButtonManager.lua`, `hublib.lua`,
-  `startup.lua`, `status_hub.lua` in the computer's root).
-- Changed files are backed up to `install-backups\` first. Data files
-  (`hub_state*`, `basehub.cfg`, ...) are never written.
-- An existing, different `startup.lua` is kept; add `-ReplaceStartup` to back
-  it up and replace it.
-- `-Program smelter`, `wool` and `player_info` also work now. They copy
-  `notify.lua`, `hubsend.lua` and the program itself from this folder (a
-  program you edited on the computer is backed up, then replaced), with no
-  startup files yet, and say "sends no notifications yet".
-- `-WhatIf` lists each file it would copy (`would copy`) or update
-  (`would update`) and changes nothing. If Windows refuses to run the script,
-  start PowerShell with `powershell -ExecutionPolicy Bypass` first.
-- Every install that replaces files gets its own backup folder,
-  `install-backups\<date>-<time>-<program>-<computer id>`.
+    wget https://raw.githubusercontent.com/Cosmo517/computer-craft/release/libs/notify.lua notify.lua
+    wget https://raw.githubusercontent.com/Cosmo517/computer-craft/release/status_hub/hubsend.lua hubsend.lua
 
 ## Start and stop
 
-- Reboot the hub computer (or run `status_hub`). It starts by itself on every
-  boot from then on.
+- Reboot the hub computer (or run `status_hub`). The updater starts it on
+  every boot from then on.
 - **Ctrl+T** (hold) stops it and returns to the shell; it does not restart.
-- If it crashes it prints `status_hub stopped with an error. Restarting in 5 s
-  (Ctrl+T to cancel).` and starts again.
+- If it crashes the updater prints `status_hub stopped with an error.` and
+  `Restarting in 5 s (Ctrl+T to cancel).` and starts it again.
 - The computer's own screen shows the channel, key state, config problems,
   monitor, modem, the counts, the header flags and the hub's own log (start-up,
   devices, save errors, `ignored: wrong key from computer <id> (<name>)` at
@@ -139,9 +118,15 @@ first; that makes it.
    nothing appears on the monitor, and the hub computer's screen shows
    `ignored: wrong key from computer <id> (hubsend)`. Put it back.
 8. Auto-start: reboot the hub computer, it starts. Ctrl+T once: back at the
-   shell. To see the crash restart: `mv hublib.lua hublib.bak`, reboot, see
-   the restart message every 5 s, press Ctrl+T during the countdown (back at the
-   shell), then `mv hublib.bak hublib.lua`.
+   shell. To see the crash restart (on a computer that follows `release`):
+   `edit hublib.lua`, add a new line 2 `error("crash test")` (keep line 1,
+   the `-- version:` line, unchanged, so the updater keeps your copy), save,
+   reboot. You see `status_hub stopped with an error.` and `Restarting in 5 s
+   (Ctrl+T to cancel).` every 5 s; press Ctrl+T during the countdown (back at
+   the shell). Undo: `rm hublib.lua` and reboot; the updater downloads it again.
+   (Renaming or deleting `hublib.lua` does not work: the updater downloads a
+   missing file at boot. A computer that follows `main` replaces the edited
+   file at every boot, so use a `release` one.)
 9. Break off a monitor block (or use a 2x2 one): `Monitor too small, need 4x3`.
    Rebuild it: the UI comes back. Remove the modem: header shows `NO MODEM`;
    put it back: it goes away.
@@ -167,9 +152,8 @@ Needs Python with `lupa` (the NavHUD tests create `navhud\.venv` with it; the
 runner uses that automatically).
 
 ```powershell
-python status_hub\tests\run.py            # everything (Lua 5.1 and LuaJIT, UI scripts, installer)
+python status_hub\tests\run.py            # everything (Lua 5.1 and LuaJIT, UI scripts)
 python status_hub\tests\run.py -v hublib_test
-powershell -NoProfile -ExecutionPolicy Bypass -File status_hub\tests\install_test.ps1
 ```
 
 Everything runs on temporary copies; nothing is written to the repo or to Minecraft.

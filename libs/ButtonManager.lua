@@ -1,3 +1,4 @@
+-- version: 1
 -- The whole module lives inside this factory so every call to it produces a
 -- fully independent instance (own monitor, controls, theme, activeModal,
 -- etc.) -- see the bottom of the file for how this is exposed.

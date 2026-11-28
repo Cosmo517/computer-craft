@@ -1,3 +1,4 @@
+-- version: 1
 -- visitlib: the visit log for NavHUD (pure logic, no peripheral calls).
 --
 -- Records when players enter and leave base zones. Hysteresis as for the

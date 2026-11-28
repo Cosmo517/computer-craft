@@ -1,3 +1,4 @@
+-- version: 1
 -- sitelib: sites for NavHUD (pure logic, no peripheral calls).
 --
 -- A site is a radar base zone ({ name, x, z, r, dim }, see radarlib). A node

@@ -2,7 +2,7 @@
 usage: python run_lua.py <computer_dir> <program.lua> [extra_shim.lua ...]
 
 Copy of navhud/tests/sim/run_lua.py (NavHUD is a separate repo and is not
-changed in phase 1) with the two shim additions the status hub spec asks for:
+changed in phase 1) with two shim additions the status hub needs:
   * textutils.serialise / unserialise aliases (CC has both spellings)
   * serialising a table that appears twice is an error, as in CC:Tweaked
 """

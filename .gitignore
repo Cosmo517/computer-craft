@@ -8,3 +8,6 @@ hub_state*
 *.db.*
 *.log
 install-backups/
+
+# design notes: kept on this PC, not in the repo
+/docs/
