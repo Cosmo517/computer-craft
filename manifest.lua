@@ -12,29 +12,29 @@
 --           the updater tells the user to edit it when it creates one
 -- programs: name = the program to run (its <name>.lua must be in files)
 return {
-    updater = { path = "updater/startup.lua", version = 1, size = 0 },
+    updater = { path = "updater/startup.lua", version = 1, size = 21304 },
 
     files = {
-        ["ButtonManager.lua"] = { path = "libs/ButtonManager.lua", version = 1, size = 0 },
-        ["notify.lua"]        = { path = "libs/notify.lua", version = 1, size = 0 },
-        ["wool_farm.lua"]     = { path = "wool_farm/wool_farm.lua", version = 1, size = 0 },
-        ["super_smelter.lua"] = { path = "super_smelter/super_smelter.lua", version = 1, size = 0 },
-        ["player_info.lua"]   = { path = "player_info/player_info.lua", version = 1, size = 0 },
-        ["status_hub.lua"]    = { path = "status_hub/status_hub.lua", version = 1, size = 0 },
-        ["hublib.lua"]        = { path = "status_hub/hublib.lua", version = 1, size = 0 },
-        ["navhud.lua"]        = { path = "navhud/src/navhud.lua", version = 1, size = 0 },
-        ["navlib.lua"]        = { path = "navhud/src/navlib.lua", version = 1, size = 0 },
-        ["navstore.lua"]      = { path = "navhud/src/navstore.lua", version = 1, size = 0 },
-        ["radarlib.lua"]      = { path = "navhud/src/radarlib.lua", version = 1, size = 0 },
-        ["sitelib.lua"]       = { path = "navhud/src/sitelib.lua", version = 1, size = 0 },
-        ["hudcfg.lua"]        = { path = "navhud/src/hudcfg.lua", version = 1, size = 0 },
-        ["visitlib.lua"]      = { path = "navhud/src/visitlib.lua", version = 1, size = 0 },
+        ["ButtonManager.lua"] = { path = "libs/ButtonManager.lua", version = 1, size = 64075 },
+        ["notify.lua"]        = { path = "libs/notify.lua", version = 1, size = 9131 },
+        ["wool_farm.lua"]     = { path = "wool_farm/wool_farm.lua", version = 1, size = 68744 },
+        ["super_smelter.lua"] = { path = "super_smelter/super_smelter.lua", version = 1, size = 78121 },
+        ["player_info.lua"]   = { path = "player_info/player_info.lua", version = 1, size = 35587 },
+        ["status_hub.lua"]    = { path = "status_hub/status_hub.lua", version = 1, size = 21750 },
+        ["hublib.lua"]        = { path = "status_hub/hublib.lua", version = 1, size = 24174 },
+        ["navhud.lua"]        = { path = "navhud/src/navhud.lua", version = 1, size = 77954 },
+        ["navlib.lua"]        = { path = "navhud/src/navlib.lua", version = 1, size = 31914 },
+        ["navstore.lua"]      = { path = "navhud/src/navstore.lua", version = 1, size = 3249 },
+        ["radarlib.lua"]      = { path = "navhud/src/radarlib.lua", version = 1, size = 15833 },
+        ["sitelib.lua"]       = { path = "navhud/src/sitelib.lua", version = 1, size = 7578 },
+        ["hudcfg.lua"]        = { path = "navhud/src/hudcfg.lua", version = 1, size = 7329 },
+        ["visitlib.lua"]      = { path = "navhud/src/visitlib.lua", version = 1, size = 4917 },
     },
 
     configs = {
-        ["wool.cfg"]    = { path = "wool_farm/wool.cfg", size = 0, fill = true },
-        ["smelter.cfg"] = { path = "super_smelter/smelter.cfg", size = 0 },
-        ["player_info.cfg"] = { path = "player_info/player_info.cfg", size = 0 },
+        ["wool.cfg"]    = { path = "wool_farm/wool.cfg", size = 733, fill = true },
+        ["smelter.cfg"] = { path = "super_smelter/smelter.cfg", size = 3430 },
+        ["player_info.cfg"] = { path = "player_info/player_info.cfg", size = 919 },
     },
 
     programs = {
