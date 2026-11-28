@@ -10,8 +10,10 @@ it up to date itself from this repo's `release` branch.
 | `player_info` | player_info.lua | player_info.cfg | player_data.txt, marks.txt |
 | `status_hub` | status_hub.lua, hublib.lua, notify.lua, ButtonManager.lua | | basehub.cfg, hub_state |
 | `navhud` | navhud.lua, navlib.lua, navstore.lua, radarlib.lua, sitelib.lua, hudcfg.lua, visitlib.lua | | nav.db, radar.db, visits.db, hud.cfg |
+| `tree_farm` (turtle) | tree_farm.lua, notify.lua | tree_farm.cfg | tree_farm_setup, tree_farm_state, basehub.cfg |
 
-Docs per program: `status_hub/README.md`, `navhud/README.md`.
+Docs per program: `status_hub/README.md`, `navhud/README.md`, `tree_farm/README.md`
+(the farm, GPS hosts and turtle setup).
 
 | Path | What |
 |---|---|
@@ -275,6 +277,7 @@ PowerShell 5.1:
 
     python updater\tests\run.py          # updater, wool.cfg, release script, end to end
     python status_hub\tests\run.py       # status hub
+    python tree_farm\tests\run.py        # tree farm turtle (a few minutes; --quick: LuaJIT only)
     cd navhud ; python tests\run_all.py  # NavHUD
 
 `python updater\tests\run.py -v updater` prints every check. The parts:

@@ -23,6 +23,7 @@ local SPEC = {
     player_info = { "player_info.cfg", "player_info.lua" },
     status_hub = { "ButtonManager.lua", "hublib.lua", "notify.lua", "status_hub.lua" },
     super_smelter = { "smelter.cfg", "super_smelter.lua" },
+    tree_farm = { "notify.lua", "tree_farm.cfg", "tree_farm.lua" },
     wool_farm = { "ButtonManager.lua", "wool.cfg", "wool_farm.lua" },
 }
 local m = assert(loadstring(assert(readRepo("manifest.lua"))))()
@@ -36,7 +37,7 @@ for prog, want in pairs(SPEC) do
 end
 local n = 0
 for _ in pairs(m.programs) do n = n + 1 end
-check("manifest: exactly the 5 programs (no ar_demo, hubsend)", n == 5 and not m.programs.ar_demo and not m.programs.hubsend)
+check("manifest: exactly the 6 programs (no ar_demo, hubsend)", n == 6 and not m.programs.ar_demo and not m.programs.hubsend)
 local missing = {}
 for name, e in pairs(m.files) do if not headerOf(readRepo(e.path)) then missing[#missing + 1] = name end end
 check("every program file has a -- version: N header", #missing == 0, table.concat(missing, ","))

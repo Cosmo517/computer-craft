@@ -29,12 +29,14 @@ return {
         ["sitelib.lua"]       = { path = "navhud/src/sitelib.lua", version = 1, size = 7578 },
         ["hudcfg.lua"]        = { path = "navhud/src/hudcfg.lua", version = 1, size = 7329 },
         ["visitlib.lua"]      = { path = "navhud/src/visitlib.lua", version = 1, size = 4917 },
+        ["tree_farm.lua"]     = { path = "tree_farm/tree_farm.lua", version = 1, size = 0 },
     },
 
     configs = {
         ["wool.cfg"]    = { path = "wool_farm/wool.cfg", size = 733, fill = true },
         ["smelter.cfg"] = { path = "super_smelter/smelter.cfg", size = 3430 },
         ["player_info.cfg"] = { path = "player_info/player_info.cfg", size = 919 },
+        ["tree_farm.cfg"]   = { path = "tree_farm/tree_farm.cfg", size = 0 },
     },
 
     programs = {
@@ -44,5 +46,6 @@ return {
         status_hub    = { files = { "notify.lua", "ButtonManager.lua", "hublib.lua", "status_hub.lua" } },
         navhud        = { files = { "navlib.lua", "navstore.lua", "radarlib.lua", "sitelib.lua", "hudcfg.lua",
                                     "visitlib.lua", "navhud.lua" } },
+        tree_farm     = { files = { "notify.lua", "tree_farm.lua" }, configs = { "tree_farm.cfg" } },
     },
 }
