@@ -27,7 +27,8 @@ if not okNotify then
 end
 notify.setup("tree_farm")
 
-local VERSION = 1
+local K = {}
+K.VERSION = 1
 
 -- Species table. v1 has only oak; every item and dig check reads SP.
 local SPECIES = {
@@ -36,35 +37,36 @@ local SPECIES = {
 local SP = SPECIES.oak
 
 -- Constants (not configurable) ------------------------------------------------
-local MAX_CLIMB          = 16   -- highest the turtle climbs
-local GPS_RETRY          = 30   -- s, retry without a usable GPS fix
-local HOME_RETRY         = 30   -- s, retry for fuel, full or missing chest
-local BLOCKED_RETRY      = 5    -- s, retry when blocked
-local EDGE_SEARCH_RETRY  = 300  -- s, repeat the search for a way back in
-local MIN_FREE_SLOTS     = 2    -- free slots in 4..16 needed before a fell
-local MOVES_PER_TREE     = 14   -- fuel target estimate
-local MAX_DIGS           = 16   -- digs on one step without moving = blocked
-local CFG_DEFAULTS       = { plantDelay = 120, harvestDelay = 300 }
-local CFG_MAX            = 3600
-local PICKAXE            = "minecraft:diamond_pickaxe"
+K.MAX_CLIMB          = 16   -- highest the turtle climbs
+K.GPS_RETRY          = 30   -- s, retry without a usable GPS fix
+K.HOME_RETRY         = 30   -- s, retry for fuel, full or missing chest
+K.BLOCKED_RETRY      = 5    -- s, retry when blocked
+K.EDGE_SEARCH_RETRY  = 300  -- s, repeat the search for a way back in
+K.MIN_FREE_SLOTS     = 2    -- free slots in 4..16 needed before a fell
+K.MOVES_PER_TREE     = 14   -- fuel target estimate
+K.MAX_DIGS           = 16   -- digs on one step without moving = blocked
+K.CFG_DEFAULTS       = { plantDelay = 120, harvestDelay = 300 }
+K.CFG_MAX            = 3600
+K.PICKAXE            = "minecraft:diamond_pickaxe"
 --------------------------------------------------------------------------------
 
 local DIR = ""
 if shell and shell.getRunningProgram then DIR = fs.getDir(shell.getRunningProgram()) end
 local function path(name) return fs.combine(DIR, name) end
-local CFG_FILE   = path("tree_farm.cfg")
-local SETUP_FILE = path("tree_farm_setup")
-local STATE_FILE = path("tree_farm_state")
-local STATE_TMP  = path("tree_farm_state.tmp")
+K.CFG_FILE   = path("tree_farm.cfg")
+K.SETUP_FILE = path("tree_farm_setup")
+K.STATE_FILE = path("tree_farm_state")
+K.STATE_TMP  = path("tree_farm_state.tmp")
 
 -- Errors used for control flow inside the worker (never leave it).
 local function marker(name) return setmetatable({}, { __tostring = function() return "tree_farm: " .. name end }) end
-local STOP    = marker("stop")      -- Q: stop where it is (or at home)
-local RECOVER = marker("recover")   -- GPS mismatch or inconsistent readings: top of recovery
-local PROGERR = marker("program error")
-local REFILL  = marker("refill")    -- inside a route: go home and restart the run
-local STOPRUN = marker("stop run")  -- inside a route: Q seen, go home and stop
-local SHORT   = marker("short")     -- planting: saplings ran out after the one restock: finish
+local X = {}
+X.STOP    = marker("stop")      -- Q: stop where it is (or at home)
+X.RECOVER = marker("recover")   -- GPS mismatch or inconsistent readings: top of recovery
+X.PROGERR = marker("program error")
+X.REFILL  = marker("refill")    -- inside a route: go home and restart the run
+X.STOPRUN = marker("stop run")  -- inside a route: Q seen, go home and stop
+X.SHORT   = marker("short")     -- planting: saplings ran out after the one restock: finish
 
 -- Directions ---------------------------------------------------------------------
 -- World facings clockwise; FVEC = { dx, dz }.
@@ -79,9 +81,9 @@ end
 
 -- Runtime -----------------------------------------------------------------------
 local cfg, setup, state
-local N, L, W, D            -- strips, strip length, highest u (3N), highest v (L+1)
-local f0 = 0                -- setup facing index (world facing of F)
-local hx, hy, hz = 0, 0, 0  -- home
+local G = {}
+G.f0 = 0                -- setup facing index (world facing of F)
+G.hx, G.hy, G.hz = 0, 0, 0  -- home
 local pos = { u = 0, v = 0, h = 0 }
 local hd = 0                -- farm heading (a hint until hdKnown)
 local hdKnown = false
@@ -93,10 +95,10 @@ local statusText, nextText = "", ""
 local raisedConds = {}
 local noPlant = {}          -- squares that could not be planted this run
 local progErrText
-local returnMax, lowMark, departMin, fuelTarget, routeMoves = 0, 0, 0, 0, 0
+G.returnMax, G.lowMark, G.departMin, G.fuelTarget, G.routeMoves = 0, 0, 0, 0, 0
 
 -- Screen -------------------------------------------------------------------------
-local TW = 39
+K.TW = 39
 
 local function wrapText(text, width, maxLines)
     local lines = {}
@@ -118,7 +120,8 @@ local function wrapText(text, width, maxLines)
     return lines
 end
 
-local function countItem(name, from, to)
+local I = {}
+function I.countItem(name, from, to)
     local n = 0
     for s = from or 1, to or 16 do
         local d = turtle.getItemDetail(s)
@@ -131,29 +134,29 @@ local function drawLine(y, text)
     term.setCursorPos(1, y)
     term.clearLine()
     text = tostring(text or "")
-    if #text > TW then text = text:sub(1, TW) end
+    if #text > K.TW then text = text:sub(1, K.TW) end
     term.write(text)
 end
 
 local function draw()
     if not state then return end
     local phase = string.upper(state.phase or "")
-    local title = "Tree farm v" .. VERSION
-    drawLine(1, title .. string.rep(" ", math.max(1, TW - #title - #phase)) .. phase)
+    local title = "Tree farm v" .. K.VERSION
+    drawLine(1, title .. string.rep(" ", math.max(1, K.TW - #title - #phase)) .. phase)
     local p = ("Pos u=%d v=%d h=%d"):format(pos.u, pos.v, pos.h)
     if not posKnown then p = "Pos unknown (waiting for GPS)"
-    elseif W and pos.h == 0 and pos.u % 3 == 0 and pos.u >= 0 and pos.u <= W then
-        p = p .. "   Column " .. (pos.u / 3 + 1) .. "/" .. (N + 1)
+    elseif G.W and pos.h == 0 and pos.u % 3 == 0 and pos.u >= 0 and pos.u <= G.W then
+        p = p .. "   Column " .. (pos.u / 3 + 1) .. "/" .. (G.N + 1)
     end
     drawLine(2, p)
     drawLine(3, ("Fuel %s   Slot1 %d   Logs %d"):format(tostring(turtle.getFuelLevel()),
-        turtle.getItemCount(1), countItem(SP.log, 2, 16)))
-    drawLine(4, "Saplings " .. countItem(SP.sapling))
+        turtle.getItemCount(1), I.countItem(SP.log, 2, 16)))
+    drawLine(4, "Saplings " .. I.countItem(SP.sapling))
     drawLine(5, ("Trees: %d (last run %d)"):format(state.trees or 0, state.treesLast or 0))
     drawLine(6, ("Planted last run: %d   Skipped: %d"):format(state.plantedLast or 0, state.skipped or 0))
     drawLine(7, leftFull and "Left chest full: make room in it" or "")
     drawLine(8, nextText)
-    local lines = wrapText(statusText, TW, 3)
+    local lines = wrapText(statusText, K.TW, 3)
     for i = 1, 3 do drawLine(8 + i, lines[i] or "") end
     drawLine(12, "")
     drawLine(13, "Q: go home and stop   Ctrl+T: stop now")
@@ -209,7 +212,8 @@ local function clearCond(key)
 end
 
 -- Files --------------------------------------------------------------------------
-local function readTable(p)
+local F = {}
+function F.readTable(p)
     if not fs.exists(p) or fs.isDir(p) then return nil end
     local h = fs.open(p, "r")
     if not h then return nil end
@@ -220,25 +224,25 @@ local function readTable(p)
     return nil
 end
 
-local function writeFile(p, text)
+function F.writeFile(p, text)
     local h, err = fs.open(p, "w")
     if not h then error("cannot write " .. p .. ": " .. tostring(err), 0) end
     h.write(text)
     h.close()
 end
 
-local function isInt(x, lo, hi) return type(x) == "number" and x == math.floor(x) and x >= lo and x <= hi end
+function F.isInt(x, lo, hi) return type(x) == "number" and x == math.floor(x) and x >= lo and x <= hi end
 
-local function validSetup(s)
+function F.validSetup(s)
     return type(s) == "table" and s.version == 1 and type(s.home) == "table"
-        and isInt(s.home[1], -3e7, 3e7) and isInt(s.home[2], -4096, 4096) and isInt(s.home[3], -3e7, 3e7)
-        and facingIndex(s.facing) ~= nil and isInt(s.strips, 1, 16) and isInt(s.length, 1, 64)
+        and F.isInt(s.home[1], -3e7, 3e7) and F.isInt(s.home[2], -4096, 4096) and F.isInt(s.home[3], -3e7, 3e7)
+        and facingIndex(s.facing) ~= nil and F.isInt(s.strips, 1, 16) and F.isInt(s.length, 1, 64)
 end
 
-local PHASES = { harvest = true, wait_plant = true, plant = true, wait_harvest = true }
+K.PHASES = { harvest = true, wait_plant = true, plant = true, wait_harvest = true }
 
-local function validState(s)
-    if type(s) ~= "table" or not PHASES[s.phase] then return false end
+function F.validState(s)
+    if type(s) ~= "table" or not K.PHASES[s.phase] then return false end
     if s.returning ~= nil and s.returning ~= "done" and s.returning ~= "refill" then return false end
     if s.waitLeft ~= nil and type(s.waitLeft) ~= "number" then return false end
     if s.tree ~= nil and (type(s.tree) ~= "table" or type(s.tree[1]) ~= "number" or type(s.tree[2]) ~= "number") then
@@ -262,32 +266,32 @@ local function validState(s)
     return true
 end
 
-local function freshState()
+function F.freshState()
     return { phase = "harvest", heading = setup and setup.facing or nil, trees = 0, treesLast = 0,
              planted = 0, plantedLast = 0, skipped = 0 }
 end
 
 local function saveState()
     if not state or not setup then return end
-    state.heading = FACINGS[(f0 + hd) % 4 + 1]
-    writeFile(STATE_TMP, textutils.serialise(state))
-    if fs.exists(STATE_FILE) then fs.delete(STATE_FILE) end
-    fs.move(STATE_TMP, STATE_FILE)
+    state.heading = FACINGS[(G.f0 + hd) % 4 + 1]
+    F.writeFile(K.STATE_TMP, textutils.serialise(state))
+    if fs.exists(K.STATE_FILE) then fs.delete(K.STATE_FILE) end
+    fs.move(K.STATE_TMP, K.STATE_FILE)
 end
 
-local function loadState()
-    local s = readTable(STATE_FILE)
-    if not validState(s) then s = readTable(STATE_TMP) end
-    if not validState(s) then return nil end
+function F.loadState()
+    local s = F.readTable(K.STATE_FILE)
+    if not F.validState(s) then s = F.readTable(K.STATE_TMP) end
+    if not F.validState(s) then return nil end
     for _, k in ipairs({ "trees", "treesLast", "planted", "plantedLast", "skipped" }) do s[k] = s[k] or 0 end
     return s
 end
 
 -- Config: nil + message when it is bad.
-local function loadConfig()
-    local out = { plantDelay = CFG_DEFAULTS.plantDelay, harvestDelay = CFG_DEFAULTS.harvestDelay }
-    if not fs.exists(CFG_FILE) or fs.isDir(CFG_FILE) then return out end
-    local h = fs.open(CFG_FILE, "r")
+function F.loadConfig()
+    local out = { plantDelay = K.CFG_DEFAULTS.plantDelay, harvestDelay = K.CFG_DEFAULTS.harvestDelay }
+    if not fs.exists(K.CFG_FILE) or fs.isDir(K.CFG_FILE) then return out end
+    local h = fs.open(K.CFG_FILE, "r")
     if not h then return nil, "tree_farm.cfg cannot be read" end
     local text = h.readAll() or ""
     h.close()
@@ -297,10 +301,10 @@ local function loadConfig()
     if not ok then return nil, "tree_farm.cfg: " .. tostring(t) end
     if type(t) ~= "table" then return nil, "tree_farm.cfg must return a { ... } table" end
     for k, v in pairs(t) do
-        if CFG_DEFAULTS[k] == nil then return nil, "tree_farm.cfg: unknown setting " .. tostring(k) end
+        if K.CFG_DEFAULTS[k] == nil then return nil, "tree_farm.cfg: unknown setting " .. tostring(k) end
         if type(v) ~= "number" then return nil, "tree_farm.cfg: " .. k .. " must be a number" end
-        if not isInt(v, 0, CFG_MAX) then
-            return nil, "tree_farm.cfg: " .. k .. " must be a whole number 0-" .. CFG_MAX .. " (seconds)"
+        if not F.isInt(v, 0, K.CFG_MAX) then
+            return nil, "tree_farm.cfg: " .. k .. " must be a whole number 0-" .. K.CFG_MAX .. " (seconds)"
         end
         out[k] = v
     end
@@ -309,64 +313,64 @@ end
 
 -- Geometry -----------------------------------------------------------------------
 local function initGeometry()
-    N, L = setup.strips, setup.length
-    W, D = 3 * N, L + 1
-    f0 = facingIndex(setup.facing)
-    hx, hy, hz = setup.home[1], setup.home[2], setup.home[3]
-    returnMax = 3 * N + L + 1
-    lowMark = returnMax + 2 * MAX_CLIMB + 20
-    local out = (N + 1) * (L + 1) + 3 * N
-    local back = 3 * N + ((N % 2 == 0) and (L + 1) or 0)
-    routeMoves = out + back
-    departMin = math.max(2 * lowMark, routeMoves + lowMark)
-    fuelTarget = routeMoves + 2 * N * L * MOVES_PER_TREE + 200
+    G.N, G.L = setup.strips, setup.length
+    G.W, G.D = 3 * G.N, G.L + 1
+    G.f0 = facingIndex(setup.facing)
+    G.hx, G.hy, G.hz = setup.home[1], setup.home[2], setup.home[3]
+    G.returnMax = 3 * G.N + G.L + 1
+    G.lowMark = G.returnMax + 2 * K.MAX_CLIMB + 20
+    local out = (G.N + 1) * (G.L + 1) + 3 * G.N
+    local back = 3 * G.N + ((G.N % 2 == 0) and (G.L + 1) or 0)
+    G.routeMoves = out + back
+    G.departMin = math.max(2 * G.lowMark, G.routeMoves + G.lowMark)
+    G.fuelTarget = G.routeMoves + 2 * G.N * G.L * K.MOVES_PER_TREE + 200
 end
 
-local function inBounds(u, v) return u >= 0 and u <= W and v >= 0 and v <= D end
-local function isPath(u, v) return inBounds(u, v) and (u % 3 == 0 or v == 0 or v == D) end
-local function isTree(u, v) return inBounds(u, v) and not isPath(u, v) end
-local function legal(u, v, h)
-    if h == 0 then return inBounds(u, v) end
-    return h >= 1 and h <= MAX_CLIMB and isTree(u, v)
+function G.inBounds(u, v) return u >= 0 and u <= G.W and v >= 0 and v <= G.D end
+function G.isPath(u, v) return G.inBounds(u, v) and (u % 3 == 0 or v == 0 or v == G.D) end
+function G.isTree(u, v) return G.inBounds(u, v) and not G.isPath(u, v) end
+function G.legal(u, v, h)
+    if h == 0 then return G.inBounds(u, v) end
+    return h >= 1 and h <= K.MAX_CLIMB and G.isTree(u, v)
 end
-local function oneOut(u, v, h)
-    if h ~= 0 or inBounds(u, v) then return false end
-    return ((u == -1 or u == W + 1) and v >= 0 and v <= D) or ((v == -1 or v == D + 1) and u >= 0 and u <= W)
+function G.oneOut(u, v, h)
+    if h ~= 0 or G.inBounds(u, v) then return false end
+    return ((u == -1 or u == G.W + 1) and v >= 0 and v <= G.D) or ((v == -1 or v == G.D + 1) and u >= 0 and u <= G.W)
 end
 
-local function vecs()
-    local fwd = FVEC[FACINGS[f0 + 1]]
-    local right = FVEC[FACINGS[(f0 + 1) % 4 + 1]]
+function G.vecs()
+    local fwd = FVEC[FACINGS[G.f0 + 1]]
+    local right = FVEC[FACINGS[(G.f0 + 1) % 4 + 1]]
     return fwd, right
 end
 
-local function toWorld(u, v, h)
-    local fwd, right = vecs()
-    return hx + u * right[1] + v * fwd[1], hy + h, hz + u * right[2] + v * fwd[2]
+function G.toWorld(u, v, h)
+    local fwd, right = G.vecs()
+    return G.hx + u * right[1] + v * fwd[1], G.hy + h, G.hz + u * right[2] + v * fwd[2]
 end
 
-local function toFarm(p)
-    local fwd, right = vecs()
-    local dx, dz = p.x - hx, p.z - hz
-    return { u = dx * right[1] + dz * right[2], v = dx * fwd[1] + dz * fwd[2], h = p.y - hy }
+function G.toFarm(p)
+    local fwd, right = G.vecs()
+    local dx, dz = p.x - G.hx, p.z - G.hz
+    return { u = dx * right[1] + dz * right[2], v = dx * fwd[1] + dz * fwd[2], h = p.y - G.hy }
 end
 
 -- World delta (one horizontal block) -> farm heading.
-local function deltaToHd(dx, dz)
+function G.deltaToHd(dx, dz)
     for i, f in ipairs(FACINGS) do
         local v = FVEC[f]
-        if v[1] == dx and v[2] == dz then return (i - 1 - f0) % 4 end
+        if v[1] == dx and v[2] == dz then return (i - 1 - G.f0) % 4 end
     end
 end
 
-local function cellText(u, v, h)
+function G.cellText(u, v, h)
     if h then return ("(%d,%d,%d)"):format(u, v, h) end
     return ("(%d,%d)"):format(u, v)
 end
 
 local function where()
-    local x, y, z = toWorld(pos.u, pos.v, pos.h)
-    return ("farm %s, world %d %d %d"):format(cellText(pos.u, pos.v, pos.h), x, y, z)
+    local x, y, z = G.toWorld(pos.u, pos.v, pos.h)
+    return ("farm %s, world %d %d %d"):format(G.cellText(pos.u, pos.v, pos.h), x, y, z)
 end
 
 local function atHome() return hdKnown and pos.u == 0 and pos.v == 0 and pos.h == 0 end
@@ -375,7 +379,7 @@ local function programError(what)
     progErrText = "Program error: " .. what .. " (at " .. where() .. ")"
     notify.crit("tree_farm program error", progErrText)
     setStatus(progErrText)
-    error(PROGERR, 0)
+    error(X.PROGERR, 0)
 end
 
 -- Waits ---------------------------------------------------------------------------
@@ -383,57 +387,57 @@ end
 -- for the seconds left.
 local function waitRetry(msg, secs, key)
     for left = secs, 1, -1 do
-        if stopFlag then error(STOP, 0) end
+        if stopFlag then error(X.STOP, 0) end
         setStatus((msg:find("%d", 1, true) and msg:format(left)) or (msg .. " Retrying in " .. left .. "s"), key or "wait", left)
         sleep(1)
     end
-    if stopFlag then error(STOP, 0) end
+    if stopFlag then error(X.STOP, 0) end
 end
 
 -- Inventory and fuel --------------------------------------------------------------
-local function nameAt(s)
+function I.nameAt(s)
     local d = turtle.getItemDetail(s)
     return d and d.name
 end
-local function count(s) return turtle.getItemCount(s) end
-local function sel(s) if turtle.getSelectedSlot() ~= s then turtle.select(s) end end
-local function emptySlot(from, to)
-    for s = from, to do if count(s) == 0 then return s end end
+function I.count(s) return turtle.getItemCount(s) end
+function I.sel(s) if turtle.getSelectedSlot() ~= s then turtle.select(s) end end
+function I.emptySlot(from, to)
+    for s = from, to do if I.count(s) == 0 then return s end end
 end
 
-local function fuel() return turtle.getFuelLevel() end
-local function unlimited() return turtle.getFuelLevel() == "unlimited" end
+function I.fuel() return turtle.getFuelLevel() end
+function I.unlimited() return turtle.getFuelLevel() == "unlimited" end
 
 -- Burns oak logs one at a time from the slots in order until the tank holds target.
-local function burnTo(target, slots)
+function I.burnTo(target, slots)
     for _, s in ipairs(slots) do
-        while fuel() < target and nameAt(s) == SP.log do
-            sel(s)
-            local before = fuel()
-            if not turtle.refuel(1) or fuel() <= before then break end
+        while I.fuel() < target and I.nameAt(s) == SP.log do
+            I.sel(s)
+            local before = I.fuel()
+            if not turtle.refuel(1) or I.fuel() <= before then break end
         end
-        if fuel() >= target then return true end
+        if I.fuel() >= target then return true end
     end
-    return fuel() >= target
+    return I.fuel() >= target
 end
 
-local ALL_SLOTS = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16 }
-local COLLECTED = { 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16 }
-local COLLECTED_THEN_1 = { 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 1 }
+K.ALL_SLOTS = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16 }
+K.COLLECTED = { 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16 }
+K.COLLECTED_THEN_1 = { 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 1 }
 
-local function logsHeld() return countItem(SP.log) end
+function I.logsHeld() return I.countItem(SP.log) end
 
 -- Before every move: keep the tank at lowMark while logs last; with an empty
 -- tank and no logs, wait for the user.
 local function ensureMoveFuel(need)
-    if unlimited() then return end
+    if I.unlimited() then return end
     need = need or 1
-    local mark = math.max(lowMark, need)
-    if fuel() < mark then burnTo(mark, ALL_SLOTS) end
-    while fuel() < need do
+    local mark = math.max(G.lowMark, need)
+    if I.fuel() < mark then I.burnTo(mark, K.ALL_SLOTS) end
+    while I.fuel() < need do
         raise("fuel", "warn", "Out of fuel", "At " .. where() .. ". Put oak logs in slot 1.")
         waitRetry("Out of fuel: put oak logs in slot 1. Retrying in %ds", 5, "fuel")
-        burnTo(math.max(mark, need), ALL_SLOTS)
+        I.burnTo(math.max(mark, need), K.ALL_SLOTS)
     end
     clearCond("fuel")
 end
@@ -472,23 +476,23 @@ local function getFix()
         if hasWirelessModem() then
             raise("gps", "warn", "No GPS fix", "Waiting in place at " .. here
                 .. ". Check the GPS host computers are on and loaded.")
-            waitRetry("No GPS fix, retrying in %ds. Check the GPS hosts.", GPS_RETRY, "gps")
+            waitRetry("No GPS fix, retrying in %ds. Check the GPS hosts.", K.GPS_RETRY, "gps")
         else
             raise("gps", "warn", "No GPS fix", "No ender modem on the turtle. Equip it: equip <slot> right.")
-            waitRetry("No GPS fix: no ender modem on me. Equip it (equip <slot> right). Retrying in %ds", GPS_RETRY, "gps")
+            waitRetry("No GPS fix: no ender modem on me. Equip it (equip <slot> right). Retrying in %ds", K.GPS_RETRY, "gps")
         end
     end
 end
 
 local function samePos(p, u, v, h)
-    local x, y, z = toWorld(u, v, h)
+    local x, y, z = G.toWorld(u, v, h)
     return p.x == x and p.y == y and p.z == z
 end
 
 local function mismatch(p)
-    local x, y, z = toWorld(pos.u, pos.v, pos.h)
+    local x, y, z = G.toWorld(pos.u, pos.v, pos.h)
     setStatus(("GPS mismatch: expected (%d,%d,%d), got (%d,%d,%d)"):format(x, y, z, p.x, p.y, p.z))
-    error(RECOVER, 0)
+    error(X.RECOVER, 0)
 end
 
 local function checkpoint()
@@ -537,7 +541,7 @@ local function diggable(name) return name == SP.log or name == SP.leaves end
 local function dig(dir)
     local name = look(dir)
     if not diggable(name) then return false, "not allowed" end
-    sel(4)
+    I.sel(4)
     if dir == "u" then return turtle.digUp() elseif dir == "d" then return turtle.digDown() end
     return turtle.dig()
 end
@@ -553,8 +557,8 @@ end
 local function checkTarget(dir)
     if (dir == "f" or dir == "b") and not hdKnown then programError("move with unknown heading") end
     local u, v, h = targetOf(dir)
-    if legal(u, v, h) or (allowOutside and oneOut(u, v, h)) then return u, v, h end
-    programError("illegal move target " .. cellText(u, v, h))
+    if G.legal(u, v, h) or (allowOutside and G.oneOut(u, v, h)) then return u, v, h end
+    programError("illegal move target " .. G.cellText(u, v, h))
 end
 
 local function rawMove(dir)
@@ -582,8 +586,8 @@ local function step(dir)
             end
             if err ~= "Out of fuel" then problem = "something" end
         elseif diggable(name) then
-            if digs >= MAX_DIGS then
-                problem = name .. " (dug " .. MAX_DIGS .. " times)"
+            if digs >= K.MAX_DIGS then
+                problem = name .. " (dug " .. K.MAX_DIGS .. " times)"
             else
                 local ok, err = dig(dir)
                 digs = digs + 1
@@ -594,9 +598,9 @@ local function step(dir)
         end
         if problem then
             fails = fails + 1
-            local msg = ("Blocked at %s by %s. Remove it."):format(cellText(tu, tv, th), problem)
+            local msg = ("Blocked at %s by %s. Remove it."):format(G.cellText(tu, tv, th), problem)
             if fails >= 2 then raise("blocked", "warn", "Turtle blocked", msg .. " (" .. where() .. ")") end
-            waitRetry(msg .. " Retrying in %ds", BLOCKED_RETRY, "blocked")
+            waitRetry(msg .. " Retrying in %ds", K.BLOCKED_RETRY, "blocked")
             digs = 0
         end
     end
@@ -605,7 +609,7 @@ end
 -- Routing over path cells: a shortest path (going home takes u + v moves).
 -- Neighbours are tried down (-v) and left (-u) first, so of equal paths the
 -- one that leaves a column downwards is used (3.3: down the column, then left).
-local BFS_ORDER = { 2, 3, 0, 1 }
+K.BFS_ORDER = { 2, 3, 0, 1 }
 local function pathRoute(tu, tv)
     local key = function(u, v) return u * 1000 + v end
     local prev = { [key(pos.u, pos.v)] = false }
@@ -613,16 +617,16 @@ local function pathRoute(tu, tv)
     while queue[qi] do
         local c = queue[qi]; qi = qi + 1
         if c[1] == tu and c[2] == tv then break end
-        for _, d in ipairs(BFS_ORDER) do
+        for _, d in ipairs(K.BFS_ORDER) do
             local nu, nv = c[1] + HDV[d][1], c[2] + HDV[d][2]
-            if isPath(nu, nv) and prev[key(nu, nv)] == nil then
+            if G.isPath(nu, nv) and prev[key(nu, nv)] == nil then
                 prev[key(nu, nv)] = c
                 queue[#queue + 1] = { nu, nv }
             end
         end
     end
     local cells, c = {}, { tu, tv }
-    if prev[key(tu, tv)] == nil then programError("no path to " .. cellText(tu, tv)) end
+    if prev[key(tu, tv)] == nil then programError("no path to " .. G.cellText(tu, tv)) end
     while prev[key(c[1], c[2])] do
         table.insert(cells, 1, c)
         c = prev[key(c[1], c[2])]
@@ -631,8 +635,8 @@ local function pathRoute(tu, tv)
 end
 
 local function goTo(tu, tv, beforeMove)
-    if pos.h ~= 0 or not isPath(pos.u, pos.v) or not isPath(tu, tv) then
-        programError("route from " .. cellText(pos.u, pos.v, pos.h) .. " to " .. cellText(tu, tv))
+    if pos.h ~= 0 or not G.isPath(pos.u, pos.v) or not G.isPath(tu, tv) then
+        programError("route from " .. G.cellText(pos.u, pos.v, pos.h) .. " to " .. G.cellText(tu, tv))
     end
     for _, c in ipairs(pathRoute(tu, tv)) do
         local d
@@ -662,7 +666,7 @@ local function goHome() goTo(0, 0) end
 local function climbColumn(mode)
     local airUsed = (mode == nil)
     local foundLog = (mode ~= "tree")
-    while pos.h < MAX_CLIMB do
+    while pos.h < K.MAX_CLIMB do
         local name = look("u")
         local gap = name == nil or (mode ~= nil and name == SP.leaves)
         if name == SP.log then
@@ -677,8 +681,8 @@ local function climbColumn(mode)
             break
         end
     end
-    if pos.h >= MAX_CLIMB and look("u") == SP.log then
-        setStatus("Tree taller than " .. MAX_CLIMB .. " at " .. cellText(pos.u, pos.v))
+    if pos.h >= K.MAX_CLIMB and look("u") == SP.log then
+        setStatus("Tree taller than " .. K.MAX_CLIMB .. " at " .. G.cellText(pos.u, pos.v))
     end
     while pos.h > 0 do step("d") end
 end
@@ -696,13 +700,13 @@ local function fell(tu, tv)
     saveState()
 end
 
-local function columnOf(tu) return (tu % 3 == 1) and tu - 1 or tu + 1 end
+function G.columnOf(tu) return (tu % 3 == 1) and tu - 1 or tu + 1 end
 
 -- Recovery step 7: finish a possible floating trunk in a tree square
 -- (saved: it is the saved `tree` of an interrupted fell).
 local function checkTree(tu, tv, saved)
-    if not isTree(tu, tv) then return end
-    local cu = columnOf(tu)
+    if not G.isTree(tu, tv) then return end
+    local cu = G.columnOf(tu)
     goTo(cu, tv)
     face(cu < tu and 1 or 3)
     local name = look("f")
@@ -721,7 +725,7 @@ local function chestOk() return peripheral.hasType("front", "inventory") == true
 
 local function chestWait(title)
     raise("chest", "warn", title, "At home (" .. where() .. "). " .. title .. ": fix the chest.")
-    waitRetry(title .. ". Fix it; retrying in %ds", HOME_RETRY, "chest")
+    waitRetry(title .. ". Fix it; retrying in %ds", K.HOME_RETRY, "chest")
 end
 
 local function needChest(missing)
@@ -730,27 +734,27 @@ end
 
 -- Drops the whole slot into the chest in front (never into the open).
 local function dropSlot(s, missing, full)
-    while count(s) > 0 do
+    while I.count(s) > 0 do
         needChest(missing)
-        sel(s)
-        local before = count(s)
+        I.sel(s)
+        local before = I.count(s)
         local ok = turtle.drop()
-        if not ok or count(s) >= before then chestWait(full) else resolved("chest") end
+        if not ok or I.count(s) >= before then chestWait(full) else resolved("chest") end
     end
 end
 
-local LEFT_MISSING, LEFT_FULL = "No chest on my left", "Left chest full"
-local LOG_MISSING, LOG_FULL = "No log chest behind me", "Log chest full"
+K.LEFT_MISSING, K.LEFT_FULL = "No chest on my left", "Left chest full"
+K.LOG_MISSING, K.LOG_FULL = "No log chest behind me", "Log chest full"
 
-local function saplingsFull()
-    return nameAt(2) == SP.sapling and count(2) >= 64 and nameAt(3) == SP.sapling and count(3) >= 64
+function I.saplingsFull()
+    return I.nameAt(2) == SP.sapling and I.count(2) >= 64 and I.nameAt(3) == SP.sapling and I.count(3) >= 64
 end
 
 -- Moves the selected slot's saplings into slots 2, then 3.
-local function stowSaplings(s)
-    sel(s)
-    if count(2) < 64 then turtle.transferTo(2) end
-    if count(s) > 0 and count(3) < 64 then turtle.transferTo(3) end
+function I.stowSaplings(s)
+    I.sel(s)
+    if I.count(2) < 64 then turtle.transferTo(2) end
+    if I.count(s) > 0 and I.count(3) < 64 then turtle.transferTo(3) end
 end
 
 local topUpNote -- why the last top-up got no saplings (for "No saplings")
@@ -762,59 +766,59 @@ local topUpNote -- why the last top-up got no saplings (for "No saplings")
 -- when fewer than MIN_FREE_SLOTS of slots 4..16 are empty (almost full), which
 -- is also when a harvest would return for room, so this cannot loop.
 
-local function freeSlots()
+function I.freeSlots()
     local n = 0
-    for s = 4, 16 do if count(s) == 0 then n = n + 1 end end
+    for s = 4, 16 do if I.count(s) == 0 then n = n + 1 end end
     return n
 end
 
 -- Drops a slot into the left chest (facing it) as far as it takes; false if
 -- the chest is full. A missing chest is still waited for.
 local function dropLeft(s)
-    while count(s) > 0 do
-        needChest(LEFT_MISSING)
-        sel(s)
-        local before = count(s)
+    while I.count(s) > 0 do
+        needChest(K.LEFT_MISSING)
+        I.sel(s)
+        local before = I.count(s)
         local ok = turtle.drop()
-        if not ok or count(s) >= before then return false end
+        if not ok or I.count(s) >= before then return false end
         resolved("chest")
     end
     return true
 end
 
-local function keeper(s) return s == 1 or ((s == 2 or s == 3) and nameAt(s) == SP.sapling) end
+function I.keeper(s) return s == 1 or ((s == 2 or s == 3) and I.nameAt(s) == SP.sapling) end
 
 -- Everything but fuel logs and slot 2/3 saplings into the left chest (facing it).
 -- Returns true when all of it went in.
 local function unloadLeft()
     for s = 2, 16 do
-        if count(s) > 0 and not keeper(s) and not dropLeft(s) then return false end
+        if I.count(s) > 0 and not I.keeper(s) and not dropLeft(s) then return false end
     end
     return true
 end
 
 local function leftFullNote()
     local stacks = 0
-    for s = 2, 16 do if count(s) > 0 and not keeper(s) then stacks = stacks + 1 end end
-    raise("chest", "warn", LEFT_FULL, ("At home (%s). The left chest is full: I keep %d stacks and farm on. "
+    for s = 2, 16 do if I.count(s) > 0 and not I.keeper(s) then stacks = stacks + 1 end end
+    raise("chest", "warn", K.LEFT_FULL, ("At home (%s). The left chest is full: I keep %d stacks and farm on. "
         .. "Make room in it; I wait only when my inventory is almost full."):format(where(), stacks))
 end
 
 local function topUp()
     topUpNote = nil
-    while not saplingsFull() do
-        local e = emptySlot(4, 16)
+    while not I.saplingsFull() do
+        local e = I.emptySlot(4, 16)
         if not e then return end
-        needChest(LEFT_MISSING)
-        sel(e)
+        needChest(K.LEFT_MISSING)
+        I.sel(e)
         if not turtle.suck() then
-            if countItem(SP.sapling) == 0 then topUpNote = "Put oak saplings in the left chest." end
+            if I.countItem(SP.sapling) == 0 then topUpNote = "Put oak saplings in the left chest." end
             return
         end
-        local got = nameAt(e)
+        local got = I.nameAt(e)
         if got == SP.sapling then
-            stowSaplings(e)
-            if count(e) > 0 then
+            I.stowSaplings(e)
+            if I.count(e) > 0 then
                 dropLeft(e) -- what does not go back is kept
                 return
             end
@@ -832,69 +836,69 @@ local function homeRoutine()
     nextText = "At home"
     draw()
     -- 1. junk out of slot 1
-    local n1 = nameAt(1)
+    local n1 = I.nameAt(1)
     if n1 and n1 ~= SP.log then
-        local e = emptySlot(4, 16)
+        local e = I.emptySlot(4, 16)
         if e then
-            sel(1)
+            I.sel(1)
             turtle.transferTo(e)
         end
-        if count(1) > 0 then
+        if I.count(1) > 0 then
             face(3)
-            dropSlot(1, LEFT_MISSING, LEFT_FULL)
+            dropSlot(1, K.LEFT_MISSING, K.LEFT_FULL)
         end
     end
     -- 2. slot 1 to 64 logs, then burn collected logs toward fuelTarget
     for s = 2, 16 do
-        if count(1) >= 64 then break end
-        if nameAt(s) == SP.log then
-            sel(s)
-            turtle.transferTo(1, 64 - count(1))
+        if I.count(1) >= 64 then break end
+        if I.nameAt(s) == SP.log then
+            I.sel(s)
+            turtle.transferTo(1, 64 - I.count(1))
         end
     end
-    if not unlimited() then
+    if not I.unlimited() then
         local limit = turtle.getFuelLimit()
-        local target = fuelTarget
+        local target = G.fuelTarget
         if type(limit) == "number" and target > limit then target = limit end
-        if target < departMin then target = departMin end
-        burnTo(target, COLLECTED)
+        if target < G.departMin then target = G.departMin end
+        I.burnTo(target, K.COLLECTED)
     end
     -- 3. logs into the log chest
     face(2)
-    needChest(LOG_MISSING)
+    needChest(K.LOG_MISSING)
     for s = 2, 16 do
-        if nameAt(s) == SP.log then dropSlot(s, LOG_MISSING, LOG_FULL) end
+        if I.nameAt(s) == SP.log then dropSlot(s, K.LOG_MISSING, K.LOG_FULL) end
     end
     -- 4. left chest: slots 2 and 3 hold only saplings, then top up
     face(3)
-    needChest(LEFT_MISSING)
+    needChest(K.LEFT_MISSING)
     for _, s in ipairs({ 2, 3 }) do
-        local nm = nameAt(s)
+        local nm = I.nameAt(s)
         if nm and nm ~= SP.sapling then
-            local e = emptySlot(4, 16)
+            local e = I.emptySlot(4, 16)
             if e then
-                sel(s)
+                I.sel(s)
                 turtle.transferTo(e)
             end
-            if count(s) > 0 then dropSlot(s, LEFT_MISSING, LEFT_FULL) end
+            if I.count(s) > 0 then dropSlot(s, K.LEFT_MISSING, K.LEFT_FULL) end
         end
     end
     for s = 4, 16 do
-        if nameAt(s) == SP.sapling then stowSaplings(s) end
+        if I.nameAt(s) == SP.sapling then I.stowSaplings(s) end
     end
     topUp()
     -- 5. everything else into the left chest; a full chest is waited for only
     -- when the turtle is almost full
     local allIn = unloadLeft()
-    while not allIn and freeSlots() < MIN_FREE_SLOTS do
-        chestWait(LEFT_FULL)
+    while not allIn and I.freeSlots() < K.MIN_FREE_SLOTS do
+        chestWait(K.LEFT_FULL)
         allIn = unloadLeft()
     end
     leftFull = not allIn
     if leftFull then leftFullNote() else clearCond("chest") end
     -- 6.
     face(0)
-    sel(4)
+    I.sel(4)
     nextText = ""
     draw()
 end
@@ -902,7 +906,7 @@ end
 -- 8.5 Getting back inside ---------------------------------------------------------
 local function inwardDir()
     for d = 0, 3 do
-        if inBounds(pos.u + HDV[d][1], pos.v + HDV[d][2]) then return d end
+        if G.inBounds(pos.u + HDV[d][1], pos.v + HDV[d][2]) then return d end
     end
 end
 
@@ -930,7 +934,7 @@ end
 
 local function tryAlong(d)
     local tu, tv = pos.u + HDV[d][1], pos.v + HDV[d][2]
-    if not oneOut(tu, tv, 0) then return false end -- end of that edge
+    if not G.oneOut(tu, tv, 0) then return false end -- end of that edge
     face(d)
     return outsideForward(tu, tv)
 end
@@ -952,7 +956,7 @@ local function edgeSearch()
     return false
 end
 
-local OUTSIDE_MSG = "Cannot get back into the farm. Clear the way."
+K.OUTSIDE_MSG = "Cannot get back into the farm. Clear the way."
 
 local function getBackB()
     allowOutside = true
@@ -960,12 +964,12 @@ local function getBackB()
         clearCond("outside")
         return
     end
-    raise("outside", "crit", "Turtle outside farm", OUTSIDE_MSG .. " At " .. where() .. ".")
+    raise("outside", "crit", "Turtle outside farm", K.OUTSIDE_MSG .. " At " .. where() .. ".")
     local lastSearch = os.clock()
     while true do
-        waitRetry(OUTSIDE_MSG .. " Retrying in %ds", BLOCKED_RETRY, "outside")
+        waitRetry(K.OUTSIDE_MSG .. " Retrying in %ds", K.BLOCKED_RETRY, "outside")
         if tryInward() then break end
-        if os.clock() - lastSearch >= EDGE_SEARCH_RETRY then
+        if os.clock() - lastSearch >= K.EDGE_SEARCH_RETRY then
             if edgeSearch() then break end
             lastSearch = os.clock()
         end
@@ -987,7 +991,7 @@ local function reverseBack()
                 "Cannot step back at " .. where() .. ": something is in the way. Clear it.")
             first = false
         end
-        waitRetry("Cannot step back: something is in the way. Clear it. Retrying in %ds", BLOCKED_RETRY, "outside")
+        waitRetry("Cannot step back: something is in the way. Clear it. Retrying in %ds", K.BLOCKED_RETRY, "outside")
     end
 end
 
@@ -1003,8 +1007,8 @@ local function getBackA(p)
         local inward, along = {}, {}
         for d = 0, 3 do
             local tu, tv = pos.u + HDV[d][1], pos.v + HDV[d][2]
-            if inBounds(tu, tv) then inward[#inward + 1] = d
-            elseif oneOut(tu, tv, 0) then along[#along + 1] = d end -- outward and past-corner are skipped
+            if G.inBounds(tu, tv) then inward[#inward + 1] = d
+            elseif G.oneOut(tu, tv, 0) then along[#along + 1] = d end -- outward and past-corner are skipped
         end
         for _, d in ipairs(along) do inward[#inward + 1] = d end
         local moved = false
@@ -1023,29 +1027,29 @@ local function getBackA(p)
             if dy ~= 0 or math.abs(dx) + math.abs(dz) ~= 1 then
                 inconsistent()
                 reverseBack()
-                waitRetry("GPS readings inconsistent. Check the GPS hosts. Retrying in %ds", GPS_RETRY, "gps")
-                error(RECOVER, 0)
+                waitRetry("GPS readings inconsistent. Check the GPS hosts. Retrying in %ds", K.GPS_RETRY, "gps")
+                error(X.RECOVER, 0)
             end
-            hd = deltaToHd(dx, dz)
+            hd = G.deltaToHd(dx, dz)
             hdKnown = true
             saveState()
-            pos = toFarm(q)
+            pos = G.toFarm(q)
             draw()
-            if inBounds(pos.u, pos.v) then
+            if G.inBounds(pos.u, pos.v) then
                 clearCond("outside")
                 return
             end
-            if not oneOut(pos.u, pos.v, pos.h) then
+            if not G.oneOut(pos.u, pos.v, pos.h) then
                 reverseBack()
-                pos = toFarm(p)
+                pos = G.toFarm(p)
                 local r = getFix()
                 if not samePos(r, pos.u, pos.v, pos.h) then mismatch(r) end
             end
             getBackB()
             return
         end
-        raise("outside", "crit", "Turtle outside farm", OUTSIDE_MSG .. " At " .. where() .. ".")
-        waitRetry(OUTSIDE_MSG .. " Retrying in %ds", BLOCKED_RETRY, "outside")
+        raise("outside", "crit", "Turtle outside farm", K.OUTSIDE_MSG .. " At " .. where() .. ".")
+        waitRetry(K.OUTSIDE_MSG .. " Retrying in %ds", K.BLOCKED_RETRY, "outside")
     end
 end
 
@@ -1059,7 +1063,7 @@ end
 
 local function probe()
     local origin = getFix()
-    local o = toFarm(origin)
+    local o = G.toFarm(origin)
     pos = o
     allowOutside = true
     local fails = 0
@@ -1075,8 +1079,8 @@ local function probe()
             local name = seen[d]
             if name == "air" or diggable(name) then
                 local tu, tv = o.u + HDV[d][1], o.v + HDV[d][2]
-                cands[#cands + 1] = { d = d, inF = inBounds(tu, tv) and 0 or 1,
-                    rank = (name == "air" and 0) or (name == SP.leaves and 1) or 2, path = isPath(tu, tv) and 0 or 1 }
+                cands[#cands + 1] = { d = d, inF = G.inBounds(tu, tv) and 0 or 1,
+                    rank = (name == "air" and 0) or (name == SP.leaves and 1) or 2, path = G.isPath(tu, tv) and 0 or 1 }
             end
         end
         table.sort(cands, function(a, b)
@@ -1110,15 +1114,15 @@ local function probe()
                 local n = look("f")
                 if diggable(n) then dig("f"); n = look("f") end
                 if n == nil then ensureMoveFuel(); turtle.forward() end
-                waitRetry("GPS readings inconsistent. Check the GPS hosts. Retrying in %ds", GPS_RETRY, "gps")
-                error(RECOVER, 0)
+                waitRetry("GPS readings inconsistent. Check the GPS hosts. Retrying in %ds", K.GPS_RETRY, "gps")
+                error(X.RECOVER, 0)
             end
-            hd = deltaToHd(dx, dz)
+            hd = G.deltaToHd(dx, dz)
             hdKnown = true
             saveState()
-            pos = toFarm(p)
+            pos = G.toFarm(p)
             draw()
-            if inBounds(pos.u, pos.v) then return end
+            if G.inBounds(pos.u, pos.v) then return end
             -- one block outside: step back inside (facing the origin)
             local n = look("f")
             if diggable(n) then dig("f"); n = look("f") end
@@ -1138,10 +1142,10 @@ local function probe()
             return
         end
         fails = fails + 1
-        local msg = "Blocked at " .. cellText(o.u, o.v, o.h) .. ": no free cell around me to find my heading. "
+        local msg = "Blocked at " .. G.cellText(o.u, o.v, o.h) .. ": no free cell around me to find my heading. "
             .. "Clear one."
         if fails >= 2 then raise("blocked", "warn", "Turtle blocked", msg .. " (" .. where() .. ")") end
-        waitRetry(msg .. " Retrying in %ds", BLOCKED_RETRY, "blocked")
+        waitRetry(msg .. " Retrying in %ds", K.BLOCKED_RETRY, "blocked")
     end
 end
 
@@ -1154,11 +1158,11 @@ local function recovery()
     local outside = false
     while true do
         local p = getFix()
-        pos = toFarm(p)
+        pos = G.toFarm(p)
         posKnown = true
         draw()
-        if legal(pos.u, pos.v, pos.h) then break end
-        if oneOut(pos.u, pos.v, pos.h) then
+        if G.legal(pos.u, pos.v, pos.h) then break end
+        if G.oneOut(pos.u, pos.v, pos.h) then
             getBackA(p)
             outside = true
             break
@@ -1168,11 +1172,11 @@ local function recovery()
         raise("outside", "crit", "Turtle outside farm", ("I am outside the farm at %d %d %d. Put me back at home. "
             .. "If I am at home, the GPS host coordinates are wrong or the farm moved: check the hosts, "
             .. "or run tree_farm setup."):format(p.x, p.y, p.z))
-        waitRetry(msg .. " Again in %ds", GPS_RETRY, "outside")
+        waitRetry(msg .. " Again in %ds", K.GPS_RETRY, "outside")
     end
     clearCond("outside")
     if not outside then
-        if isTree(pos.u, pos.v) then
+        if G.isTree(pos.u, pos.v) then
             local saved = state.tree and state.tree[1] == pos.u and state.tree[2] == pos.v
             climbColumn(saved and "tree" or "once")
             if saved then
@@ -1183,8 +1187,8 @@ local function recovery()
         probe()
     end
     allowOutside = false
-    if isTree(pos.u, pos.v) then
-        face(columnOf(pos.u) < pos.u and 3 or 1)
+    if G.isTree(pos.u, pos.v) then
+        face(G.columnOf(pos.u) < pos.u and 3 or 1)
         step("f")
     end
     if state.tree then
@@ -1212,27 +1216,27 @@ local function checkStop()
     if stopFlag and not stopping then
         stopping = true
         setStatus("Stopping at home")
-        error(STOPRUN, 0)
+        error(X.STOPRUN, 0)
     end
 end
 
 local function outOfFuelForRun()
-    if unlimited() then return false end
-    if fuel() < lowMark then burnTo(lowMark, ALL_SLOTS) end
-    return fuel() < lowMark and logsHeld() == 0
+    if I.unlimited() then return false end
+    if I.fuel() < G.lowMark then I.burnTo(G.lowMark, K.ALL_SLOTS) end
+    return I.fuel() < G.lowMark and I.logsHeld() == 0
 end
 
 local function routeMove(d)
     checkStop()
-    if outOfFuelForRun() then error(REFILL, 0) end
+    if outOfFuelForRun() then error(X.REFILL, 0) end
     face(d)
     step("f")
 end
 
-local function saplingSlot()
-    if nameAt(2) == SP.sapling then return 2 end
-    if nameAt(3) == SP.sapling then return 3 end
-    for s = 1, 16 do if nameAt(s) == SP.sapling then return s end end
+function I.saplingSlot()
+    if I.nameAt(2) == SP.sapling then return 2 end
+    if I.nameAt(3) == SP.sapling then return 3 end
+    for s = 1, 16 do if I.nameAt(s) == SP.sapling then return s end end
 end
 
 -- Counts a skipped square once per run, also across a restart or a reboot.
@@ -1246,15 +1250,15 @@ local function skip(tu, tv, name)
         state.skipped = #state.skippedCells
         saveState()
     end
-    setStatus("Skipped " .. cellText(tu, tv) .. ": " .. tostring(name))
+    setStatus("Skipped " .. G.cellText(tu, tv) .. ": " .. tostring(name))
 end
 
 local function harvestSquare(tu, tv)
     local name = look("f")
     if name == SP.log then
         local free = 0
-        for s = 4, 16 do if count(s) == 0 then free = free + 1 end end
-        if free < MIN_FREE_SLOTS or outOfFuelForRun() then error(REFILL, 0) end
+        for s = 4, 16 do if I.count(s) == 0 then free = free + 1 end end
+        if free < K.MIN_FREE_SLOTS or outOfFuelForRun() then error(X.REFILL, 0) end
         fell(tu, tv)
     elseif name == nil or name == SP.sapling or name == SP.leaves then
         -- nothing
@@ -1272,20 +1276,20 @@ local function plantSquare(tu, tv)
     if name == nil then
         local k = tu .. "," .. tv
         if noPlant[k] then return end
-        local s = saplingSlot()
+        local s = I.saplingSlot()
         if not s then
-            if state.restocked then error(SHORT, 0) end -- at most one restock return per plant phase
+            if state.restocked then error(X.SHORT, 0) end -- at most one restock return per plant phase
             state.restocked = true
-            error(REFILL, 0)
+            error(X.REFILL, 0)
         end
-        sel(s)
+        I.sel(s)
         turtle.place()
         if look("f") == SP.sapling then
             state.planted = (state.planted or 0) + 1
             saveState()
         else
             noPlant[k] = true
-            setStatus("Could not plant at " .. cellText(tu, tv))
+            setStatus("Could not plant at " .. G.cellText(tu, tv))
         end
     elseif name == SP.sapling or name == SP.log then
         -- leave it
@@ -1301,19 +1305,19 @@ local function doSquare(tu, tv, kind, d)
 end
 
 local function routeBody(kind)
-    for k = 0, N do
+    for k = 0, G.N do
         local u = 3 * k
-        local v0, v1, dv, dh = 0, D, 1, 0
-        if k % 2 == 1 then v0, v1, dv, dh = D, 0, -1, 2 end
+        local v0, v1, dv, dh = 0, G.D, 1, 0
+        if k % 2 == 1 then v0, v1, dv, dh = G.D, 0, -1, 2 end
         if pos.u ~= u or pos.v ~= v0 or pos.h ~= 0 then programError("route out of step") end
         checkpoint()
         for v = v0 + dv, v1 - dv, dv do
             routeMove(dh)
             if u > 0 then doSquare(u - 1, v, kind, 3) end
-            if u < W then doSquare(u + 1, v, kind, 1) end
+            if u < G.W then doSquare(u + 1, v, kind, 1) end
         end
         routeMove(dh)
-        if k < N then
+        if k < G.N then
             for _ = 1, 3 do routeMove(1) end
         end
     end
@@ -1326,9 +1330,9 @@ local function runRoute(kind)
     local ok, e = pcall(routeBody, kind)
     local why
     if ok then why = "done"
-    elseif e == REFILL then why = "refill"
-    elseif e == STOPRUN then why = "stop"
-    elseif e == SHORT then
+    elseif e == X.REFILL then why = "refill"
+    elseif e == X.STOPRUN then why = "stop"
+    elseif e == X.SHORT then
         why = "done"
         setStatus("Saplings ran out again: the rest is left for the next cycle. Put oak saplings in the left chest.")
     else error(e, 0) end
@@ -1339,7 +1343,7 @@ local function runRoute(kind)
     goHome()
     checkpoint()
     homeRoutine()
-    if why == "stop" then error(STOP, 0) end
+    if why == "stop" then error(X.STOP, 0) end
     return why
 end
 
@@ -1364,23 +1368,23 @@ local function advance(from)
 end
 
 local function departFuel()
-    if unlimited() then return end
-    while fuel() < departMin do
-        burnTo(departMin, COLLECTED_THEN_1)
-        if fuel() >= departMin then break end
-        raise("fuel", "warn", "Out of fuel", "Low fuel at home: " .. fuel() .. " of " .. departMin
+    if I.unlimited() then return end
+    while I.fuel() < G.departMin do
+        I.burnTo(G.departMin, K.COLLECTED_THEN_1)
+        if I.fuel() >= G.departMin then break end
+        raise("fuel", "warn", "Out of fuel", "Low fuel at home: " .. I.fuel() .. " of " .. G.departMin
             .. " needed for a run. Put oak logs in slot 1.")
-        waitRetry("Low fuel: put oak logs in slot 1. Retrying in %ds", HOME_RETRY, "fuel")
+        waitRetry("Low fuel: put oak logs in slot 1. Retrying in %ds", K.HOME_RETRY, "fuel")
     end
     clearCond("fuel")
 end
 
 local function departure(kind)
-    if stopFlag then error(STOP, 0) end
+    if stopFlag then error(X.STOP, 0) end
     homeRoutine()
     checkpoint()
     departFuel()
-    if kind == "plant" and countItem(SP.sapling) == 0 then return false end
+    if kind == "plant" and I.countItem(SP.sapling) == 0 then return false end
     return true
 end
 
@@ -1389,7 +1393,7 @@ local function countdown()
     state.waitLeft = state.waitLeft or 0
     local sinceTry = 0
     while state.waitLeft > 0 do
-        if leftFull and sinceTry >= HOME_RETRY and atHome() then
+        if leftFull and sinceTry >= K.HOME_RETRY and atHome() then
             -- try the full left chest again (a missing one is left for the next home routine)
             sinceTry = 0
             face(3)
@@ -1398,14 +1402,14 @@ local function countdown()
                 clearCond("chest")
             end
             face(0)
-            sel(4)
+            I.sel(4)
         end
         sinceTry = sinceTry + 1
         nextText = ("Next: %s in %d:%02d"):format(what, math.floor(state.waitLeft / 60), state.waitLeft % 60)
         draw()
         if stopFlag then
             saveState()
-            error(STOP, 0)
+            error(X.STOP, 0)
         end
         sleep(1)
         state.waitLeft = state.waitLeft - 1
@@ -1443,7 +1447,7 @@ local function worker()
             if needRecovery then
                 recovery()
                 needRecovery = false
-                if stopFlag then error(STOP, 0) end
+                if stopFlag then error(X.STOP, 0) end
                 if (state.phase == "harvest" or state.phase == "plant") and state.returning == "done" then
                     advance(state.phase)
                 end
@@ -1451,15 +1455,15 @@ local function worker()
             cycle()
         end)
         if ok then return end
-        if e == RECOVER then
+        if e == X.RECOVER then
             needRecovery = true
             hdKnown = false
-        elseif e == STOP or e == STOPRUN then
+        elseif e == X.STOP or e == X.STOPRUN then
             if not posKnown then finalText = "Stopped before finding my position. Run tree_farm to resume."
             elseif atHome() then finalText = "Stopped at home. Run tree_farm to resume."
             else finalText = "Stopped at " .. where() .. ", not at home. Run tree_farm to resume." end
             return
-        elseif e == PROGERR then
+        elseif e == X.PROGERR then
             finalText = progErrText
             return
         else
@@ -1505,7 +1509,7 @@ local function runSetup()
     if not hasWirelessModem() then missing[#missing + 1] = "an ender (wireless) modem" end
     if turtle.getEquippedLeft and turtle.getEquippedRight then
         local l, r = turtle.getEquippedLeft(), turtle.getEquippedRight()
-        if not ((l and l.name == PICKAXE) or (r and r.name == PICKAXE)) then
+        if not ((l and l.name == K.PICKAXE) or (r and r.name == K.PICKAXE)) then
             missing[#missing + 1] = "a diamond pickaxe"
         end
     end
@@ -1542,9 +1546,9 @@ local function runSetup()
                 .. "Otherwise place the chest at my height.")
         end
         -- 4. fuel
-        while not unlimited() and fuel() < 2 do
-            burnTo(2, ALL_SLOTS)
-            if fuel() < 2 then pressEnter("I need fuel: put oak logs in slot 1.") end
+        while not I.unlimited() and I.fuel() < 2 do
+            I.burnTo(2, K.ALL_SLOTS)
+            if I.fuel() < 2 then pressEnter("I need fuel: put oak logs in slot 1.") end
         end
         -- 5. facing from two GPS fixes
         local facing, p0
@@ -1578,9 +1582,9 @@ local function runSetup()
         local a = (read() or ""):lower()
         if a:sub(1, 1) == "y" then
             setup = { version = 1, home = { p0.x, p0.y, p0.z }, facing = facing, strips = strips, length = length }
-            writeFile(SETUP_FILE, textutils.serialise(setup))
+            F.writeFile(K.SETUP_FILE, textutils.serialise(setup))
             initGeometry()
-            state = freshState()
+            state = F.freshState()
             hd, hdKnown, posKnown = 0, true, true
             pos = { u = 0, v = 0, h = 0 }
             saveState()
@@ -1593,7 +1597,7 @@ end
 -- Main ---------------------------------------------------------------------------------------
 local function main()
     local err
-    cfg, err = loadConfig()
+    cfg, err = F.loadConfig()
     if not cfg then
         print(err)
         print("Fix tree_farm.cfg, then run tree_farm.")
@@ -1601,21 +1605,21 @@ local function main()
         return
     end
     if args[1] == "setup" then
-        for _, p in ipairs({ SETUP_FILE, STATE_FILE, STATE_TMP }) do
+        for _, p in ipairs({ K.SETUP_FILE, K.STATE_FILE, K.STATE_TMP }) do
             if fs.exists(p) then fs.delete(p) end
         end
     end
-    setup = readTable(SETUP_FILE)
-    if not validSetup(setup) then
+    setup = F.readTable(K.SETUP_FILE)
+    if not F.validSetup(setup) then
         setup = nil
         if not runSetup() then return end
     else
         initGeometry()
-        state = loadState()
+        state = F.loadState()
         if not state then
-            state = freshState()
+            state = F.freshState()
         end
-        hd = (facingIndex(state.heading or setup.facing) - f0) % 4
+        hd = (facingIndex(state.heading or setup.facing) - G.f0) % 4
         hdKnown = false
     end
     parallel.waitForAny(worker, keyListener, notify.loop)

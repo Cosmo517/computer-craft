@@ -290,6 +290,7 @@ PowerShell 5.1:
 | `woolcfg` | the real `wool_farm.lua` with blank, missing, partial, complete and broken `wool.cfg` files: it stops cleanly before touching any chest or data; misspelled, absent and non-chest names: it waits (Ctrl+T stops it) and starts once they appear |
 | `release` | `tools/release.ps1` on a temp git repo with a local bare remote: first release, dry runs, every refusal (including a BOM, a broken manifest, non-compiling Lua, a broken updater, a moved file, checks that cannot run), rejected and failed pushes, unpulled `main`, a hand-moved `release` |
 | `e2e` | `release.ps1` releases a temp copy into a bare repo; the simulated computer installs and updates from it |
+| `cobalt` | every Lua file in `manifest.lua` against CC:Tweaked's own compiler (Cobalt), which is stricter than the Lua the other tests use: it refuses a function once more than 200 locals are in scope counting all enclosing functions (190 fails here, 150 warns). The count needs no Java; a real Cobalt compile also runs when a JDK and a CC:Tweaked jar are found locally (`JAVA_HOME`, `COBALT_JAR`, or the PrismLauncher / `.minecraft` mods folders; never downloaded), otherwise it says `SKIP` |
 
 ### Booting a simulated computer by hand
 

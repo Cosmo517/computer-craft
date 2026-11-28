@@ -12,6 +12,9 @@ names:  updater   updater/startup.lua on a simulated computer + a fixture GitHub
         release   tools/release.ps1 on temp git repos (PowerShell)
         e2e       release.ps1 into a local bare repo, then the simulated computer
                   installs and updates from it (PowerShell + Lua)
+        cobalt    every Lua file in manifest.lua: locals limit of CC's compiler
+                  (no Java needed), and a compile with CC:Tweaked's own compiler
+                  (Cobalt) when a JDK and a CC:Tweaked jar are found locally
 
 * Lua tests run under LuaJIT and plain Lua 5.1 (lupa). Without lupa in this
   Python, it re-runs itself with navhud/.venv (create that once with
@@ -72,6 +75,12 @@ def run_e2e():
     return p.returncode, p.stdout + p.stderr
 
 
+def run_cobalt():
+    p = subprocess.run([sys.executable, os.path.join(HERE, "cobalt_check.py")], capture_output=True, text=True,
+                       encoding="utf-8", errors="replace")
+    return p.returncode, p.stdout + p.stderr
+
+
 def judge(code, out):
     lines = out.splitlines()
     bad = [l for l in lines if re.search(r"^FAIL|Traceback|LuaError|SIM: unknown global", l)]
@@ -95,22 +104,27 @@ def main():
     args = [a for a in sys.argv[1:] if a not in ("-v", "--quick")]
     quick = "--quick" in sys.argv[1:]
     verbose = "-v" in sys.argv[1:]
-    names = args or ["updater", "manifest", "woolcfg", "playerinfo", "release", "e2e"]
+    names = args or ["updater", "manifest", "woolcfg", "playerinfo", "release", "e2e", "cobalt"]
     failed = []
     for name in names:
-        runs = [(name, None)] if name in ("release", "e2e") else [(name, "luajit")] + ([] if quick else [(name, "lua51")])
+        runs = [(name, None)] if name in ("release", "e2e", "cobalt") else [(name, "luajit")] + ([] if quick else [(name, "lua51")])
         for n, engine in runs:
             label = n if engine in (None, "luajit") else n + " (lua5.1)"
             if n == "release":
                 code, out = run_release()
             elif n == "e2e":
                 code, out = run_e2e()
+            elif n == "cobalt":
+                code, out = run_cobalt()
             elif n in LUA_TESTS:
                 code, out = run_child(engine, LUA_TESTS[n])
             else:
                 sys.exit("unknown test " + n)
             ok, summ, bad = judge(code, out)
             print("%-4s %-20s %s" % ("ok" if ok else "FAIL", label, summ))
+            for l in out.splitlines():
+                if l.startswith(("SKIP", "WARN")):
+                    print("       " + l)
             if verbose:
                 print(out)
             elif not ok:

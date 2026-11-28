@@ -1557,7 +1557,9 @@ end
 if want("C35") then
     do
         local s = farm({ patch = function(src)
-            return (src:gsub("local function legal%(u, v, h%)\n", "local function legal(u, v, h)\n    if u == 0 and v == 2 then return false end\n", 1))
+            local new, n = src:gsub("function G.legal%(u, v, h%)\n", "function G.legal(u, v, h)\n    if u == 0 and v == 2 then return false end\n", 1)
+            assert(n == 1, "test patch did not apply")
+            return new
         end })
         local r = s:boot({ maxTime = 600 })
         local into = false
@@ -1574,7 +1576,9 @@ if want("C35") then
     end
     do
         local s = farm({ patch = function(src)
-            return (src:gsub("local function homeRoutine%(%)\n", "local function homeRoutine()\n    error(\"boom\")\n", 1))
+            local new, n = src:gsub("local function homeRoutine%(%)\n", "local function homeRoutine()\n    error(\"boom\")\n", 1)
+            assert(n == 1, "test patch did not apply")
+            return new
         end })
         local r, err = s:boot({ maxTime = 600 })
         local crit
