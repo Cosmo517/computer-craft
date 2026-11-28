@@ -650,23 +650,27 @@ local function goHome() goTo(0, 0) end
 -- Felling --------------------------------------------------------------------------
 -- Climb the trunk (only oak logs), then back to h = 0. mode:
 --   nil      felling: only through oak logs
---   "once"   recovery: the first time the block above is air, move up one and
---            look again (a reboot between "dig up" and "move up")
+--   "once"   recovery: the first time the block above is air or oak leaves,
+--            move up one (digging the leaves) and look again (a reboot
+--            between "dig up" and "move up"; leaves may have grown into the gap)
 --   "tree"   the saved tree square of an interrupted fell: also climb through
---            air until a log is found (the turtle was broken and replaced
---            while high in the trunk, leaving a gap of any height), then as
---            "once". Stops at anything else (leaves, ceiling) or MAX_CLIMB.
+--            air and oak leaves until a log is found (the turtle was broken and
+--            replaced while high in the trunk, leaving a gap of any height that
+--            leaves may have grown into), then as "once".
+-- Recovery climbs stop at anything else (cobblestone ceiling, bee nest...) or
+-- MAX_CLIMB; felling (nil) stops at leaves too.
 local function climbColumn(mode)
     local airUsed = (mode == nil)
     local foundLog = (mode ~= "tree")
     while pos.h < MAX_CLIMB do
         local name = look("u")
+        local gap = name == nil or (mode ~= nil and name == SP.leaves)
         if name == SP.log then
             foundLog = true
             step("u")
-        elseif name == nil and not foundLog then
+        elseif gap and not foundLog then
             step("u")
-        elseif name == nil and not airUsed then
+        elseif gap and not airUsed then
             airUsed = true
             step("u")
         else

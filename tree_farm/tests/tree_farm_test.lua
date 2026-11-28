@@ -1892,5 +1892,95 @@ if want("P8") then
     clean(s, "P8")
 end
 
+if want("P9") then
+    -- Oak leaves grown into the gap below the rest of a trunk: recovery climbs dig
+    -- through them (felling does not).
+    local WAITST = { phase = "wait_harvest", waitLeft = 1000 }
+    local function noLogs(s, name)
+        check(name .. ": no log left in the trunk", treeLogsLeft(s) == 0, select(2, s:logsInTreeSquares()))
+    end
+    -- saved tree, turtle broken at h=2 and replaced at home, leaves at h=1 and h=2
+    local function brokenHigh(o)
+        o = o or {}
+        local st = { phase = "wait_harvest", waitLeft = 1000, tree = { 1, 2 } }
+        local s = farm({ state = st, keepCmdLog = o.log ~= false })
+        s:tree(1, 2, 7, { leaves = false })
+        for h = 0, 2 do s:setF(1, 2, h, nil) end
+        s:setF(1, 2, 1, LEAVES); s:setF(1, 2, 2, LEAVES)
+        return s
+    end
+    do
+        local s = brokenHigh()
+        local r = s:boot({ untilFn = untilWaiting })
+        check("P9 saved tree, leaves in the gap: recovers", r == "until", report(s))
+        noLogs(s, "P9 saved tree, leaves in the gap")
+        check("P9 saved tree: saved tree cleared after", s:state().tree == nil)
+        clean(s, "P9 saved tree")
+    end
+    -- reboot at every command of that recovery: the logs above are never lost
+    do
+        local base = brokenHigh()
+        base:boot({ untilFn = untilWaiting })
+        local bad, runs = nil, 0
+        for n = 1, base.cmds do
+            for _, w in ipairs({ "before", "after" }) do
+                local s = brokenHigh({ log = false })
+                local r1 = s:boot({ untilFn = untilWaiting, crashAt = { n = n, when = w } })
+                if r1 == "crash" then s:boot({ untilFn = untilWaiting }) end
+                runs = runs + 1
+                if not untilWaiting(s) or treeLogsLeft(s) > 0 or #s.violations > 0 then
+                    bad = bad or (("%s %d: %s logs %d"):format(w, n, report(s), treeLogsLeft(s)))
+                end
+            end
+        end
+        check(("P9 saved tree: reboot at each of %d recovery commands (%d runs): logs above never lost"):format(base.cmds, runs),
+            bad == nil, bad)
+    end
+    -- "once": an ordinary reboot with the turtle in the trunk, a leaf in the one-block gap above it
+    do
+        local s = farm({ state = WAITST })
+        s:tree(2, 2, 6, { leaves = false })
+        s:setF(2, 2, 0, nil); s:setF(2, 2, 1, LEAVES)
+        s:placeTurtle(2, 2, 0, 0)
+        local r = s:boot({ untilFn = untilWaiting })
+        check("P9 turtle in the trunk, leaf in the gap above: recovers", r == "until", report(s))
+        noLogs(s, "P9 turtle in the trunk")
+        clean(s, "P9 once")
+    end
+    -- checkTree from probeLogs: probe dug the base, a leaf sits in the gap above it
+    do
+        local s = farm({ N = 2, L = 4, state = WAITST })
+        s:placeTurtle(0, 2, 0, 0)
+        s:setF(0, 1, 0, COBBLE); s:setF(0, 3, 0, COBBLE); s:setF(-1, 2, 0, COBBLE)
+        s:tree(1, 2, 5, { leaves = false })
+        s:setF(1, 2, 1, LEAVES)
+        s.onCommand = function(sim, e)
+            if e.name == "dig" and e.u == 0 and e.v == 2 and not sim.opened then
+                sim.opened = true
+                sim:after(1, function(x) x:setF(0, 1, 0, nil); x:setF(0, 3, 0, nil) end)
+            end
+        end
+        local r = s:boot({ untilFn = untilWaiting })
+        check("P9 probe neighbour, leaf in the gap: recovers", r == "until" and s.opened, report(s))
+        noLogs(s, "P9 probe neighbour")
+        check("P9 probe neighbour: probeLogs cleared", s:state().probeLogs == nil)
+        clean(s, "P9 probeLogs")
+    end
+    -- still stops at cobblestone and anything else, and normal felling does not dig leaves upward
+    do
+        local s = brokenHigh()
+        s:setF(1, 2, 1, COBBLE)
+        local r = s:boot({ untilFn = untilWaiting })
+        check("P9 cobblestone in the gap: not dug, climb stops", r == "until" and s:getF(1, 2, 1) == COBBLE)
+        clean(s, "P9 cobble")
+        local f = farm({ ceiling = 14 })
+        f:tree(1, 1, 3, { leaves = false })
+        f:setF(1, 1, 3, LEAVES); f:setF(1, 1, 4, LOG)
+        local r2 = f:boot({ untilFn = untilPhase("wait_plant") })
+        check("P9 normal felling: stops at leaves above the trunk", r2 == "until" and f:getF(1, 1, 3) == LEAVES
+            and f:getF(1, 1, 4) == LOG)
+    end
+end
+
 print(pass .. " passed, " .. fail .. " failed")
 if fail == 0 then print("ALL TESTS PASSED") end
