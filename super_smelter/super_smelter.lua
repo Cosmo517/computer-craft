@@ -1,5 +1,14 @@
--- version: 1
+-- version: 2
 local args             = { ... } -- `super_smelter setup` re-runs the chest picker
+
+-- Base alerts to the status hub (works without notify.lua or a modem)
+local okNotify, notify = pcall(require, "notify")
+if not okNotify then
+    notify = setmetatable({ loop = function() while true do sleep(3600) end end },
+        { __index = function() return function() end end })
+end
+notify.setup("smelter")
+
 local CONFIG_FILE      = "smelter.cfg"
 local SETUP_FILE       = "smelter_setup" -- chest/monitor names chosen by the setup wizard
 local STATS_FILE       = "smelter_stats"
@@ -320,6 +329,7 @@ local function noteUnknownFuel(itemName)
     if not unknownFuelSeen[itemName] then
         unknownFuelSeen[itemName] = true
         logEvent("Unknown fuel in use: " .. itemName)
+        notify.warn("Unknown fuel", itemName)
         tprint(string.format(
             "WARNING: unrecognized fuel '%s' - add it to fuelValues in %s for accurate efficiency tracking.",
             itemName, CONFIG_FILE))
@@ -397,6 +407,9 @@ local function findFurnaces()
             #allFurnaces, #furnaces.regular, #furnaces.blast, #furnaces.smoker)
         tprint(msg)
         logEvent(msg)
+        if #allFurnaces < oldCount then
+            notify.warn("Furnaces disconnected", string.format("was %d, now %d", oldCount, #allFurnaces))
+        end
     end
 end
 
@@ -652,7 +665,6 @@ end
 local function distributeFuel(snap)
     if paused then return 0 end
     local totalFuel = countItems(fuelInput)
-    if totalFuel == 0 then return 0 end
 
     local itemsPer     = cfg.itemsPerFuel or 8
     local maxFuelValue = cfg.maxFuelBuffer or itemsPer
@@ -675,7 +687,9 @@ local function distributeFuel(snap)
             end
         end
     end
-    if #targets == 0 then return 0 end
+    -- (checked after the loop, so idle furnaces reset their commitment even
+    -- while the fuel chest is empty: a stale one would hide a stuck furnace)
+    if totalFuel == 0 or #targets == 0 then return 0 end
 
     local distributed = 0
     local byTypeCount = { regular = 0, blast = 0, smoker = 0 }
@@ -906,6 +920,8 @@ local function ejectStuck(snap)
                     tprint(msg)
                     setWarn(msg)
                     logEvent(msg .. " (" .. f.name .. ", " .. moved .. " items ejected)")
+                    notify.warn("Jam cleared", string.format("%s can't smelt %s (%s, %d items)",
+                        f.type, inp.name, f.name, moved))
                 end
             end
         else
@@ -1883,7 +1899,7 @@ local waitAlerted  = {} -- [furnaceName] = true once logged for this episode
 local function watchWaiting(snap)
     if paused then -- waiting is expected while paused
         waitingSince, waitAlerted = {}, {}
-        return
+        return 0
     end
 
     local now     = os.epoch("utc")
@@ -1924,6 +1940,75 @@ local function watchWaiting(snap)
     if stuck > 0 then
         setWarn(string.format("%d furnace%s waiting for fuel %ds+", stuck, stuck == 1 and "" or "s", limitS))
     end
+    return stuck
+end
+
+----------------------- BASE ALERTS -----------------------
+-- Conditions sent to the status hub. Checked at most every EVERY_MS,
+-- reading the chests through their own pcall (safeList hides errors as
+-- "empty"). A problem must be seen on every check for HOLD_MS before it
+-- is raised; it clears at once (notify holds clears for 10 s itself).
+local alerts = { EVERY_MS = 5000, HOLD_MS = 10000, last = nil, since = {} }
+
+function alerts.hold(key, active, sev, title, detail, now)
+    if not active then
+        alerts.since[key] = nil
+        notify.clear(key)
+        return
+    end
+    alerts.since[key] = alerts.since[key] or now
+    if now - alerts.since[key] >= alerts.HOLD_MS then notify.raise(key, sev, title, detail) end
+end
+
+-- { items, used, size } of a chest, or nil if it is missing or does not answer
+function alerts.read(inv, withSize)
+    if not inv then return nil end
+    local ok, list = pcall(inv.list)
+    if not ok or type(list) ~= "table" then return nil end
+    local r = { items = 0, used = 0 }
+    for _, item in pairs(list) do
+        r.used = r.used + 1
+        r.items = r.items + (type(item) == "table" and tonumber(item.count) or 0)
+    end
+    if withSize then
+        local okSize, n = pcall(inv.size)
+        if not okSize or type(n) ~= "number" then return nil end
+        r.size = n
+    end
+    return r
+end
+
+-- stuck: furnaces waiting for fuel past waitAlertSec (0 while paused)
+function alerts.check(stuck)
+    local now = os.epoch("utc")
+    if alerts.last and now - alerts.last < alerts.EVERY_MS then return end
+    alerts.last = now
+    local inp, fuel, out = alerts.read(itemInput), alerts.read(fuelInput), alerts.read(output, true)
+    local missing = {}
+    if not inp then missing[#missing + 1] = "input " .. tostring(cfg.itemInput) end
+    if not fuel then missing[#missing + 1] = "fuel " .. tostring(cfg.fuelInput) end
+    if not out then missing[#missing + 1] = "output " .. tostring(cfg.output) end
+    alerts.hold("chest", #missing > 0, "crit", "Chest missing", table.concat(missing, ", "), now)
+    if #missing > 0 then return end -- fuel, output and waiting stay as they are
+
+    alerts.hold("fuel", not paused and fuel.items == 0 and (inp.items > 0 or stuck > 0), "crit", "Out of fuel",
+        string.format("%d items queued, %d furnaces waiting", inp.items, stuck), now)
+
+    local free, warnSlots = out.size - out.used, cfg.outputWarnSlots or 6
+    local sev, title
+    if free <= 0 then
+        sev, title = (not paused and inp.items > 0) and "crit" or "warn", "Output chest full"
+    elseif warnSlots > 0 and warnSlots < out.size and free <= warnSlots then
+        sev, title = "warn", "Output chest low"
+    end
+    alerts.hold("output", sev ~= nil, sev, title, string.format("%d of %d slots free", math.max(0, free), out.size), now)
+
+    if stuck > 0 and fuel.items > 0 then
+        notify.raise("waiting", "warn", "Furnaces waiting for fuel",
+            string.format("%d furnace%s, fuel isn't reaching them", stuck, stuck == 1 and "" or "s"))
+    else
+        notify.clear("waiting")
+    end
 end
 
 local function mainLoop()
@@ -1956,7 +2041,7 @@ local function mainLoop()
             distributeFuel(snap)
             distributeItems(snap)
         end
-        watchWaiting(snap)
+        pcall(alerts.check, watchWaiting(snap))
 
         calculateETA(snap)
 
@@ -2015,7 +2100,7 @@ if ok then
     while true do
         -- mainLoop does the smelting; uiLoop waits for the config editor
         -- to be opened. Either one failing ends the pair (and restarts it).
-        ok, err = pcall(parallel.waitForAny, mainLoop, uiLoop)
+        ok, err = pcall(parallel.waitForAny, mainLoop, uiLoop, notify.loop)
         uiActive = false
 
         -- Make sure any pending stats are flushed even if we crashed.
@@ -2027,6 +2112,7 @@ if ok then
             break
         end
 
+        notify.crit("Smelter error, restarting", tostring(err))
         printError("Main loop error (restarting in 5s): " .. tostring(err))
         logEvent("Main loop error, restarting: " .. tostring(err))
         if monitor then
@@ -2048,5 +2134,6 @@ if ok then
 else
     if statsDirty then pcall(saveStats) end
     logEvent("Fatal startup error: " .. tostring(err))
+    if not tostring(err):find("Terminated", 1, true) then notify.crit("Smelter failed to start", tostring(err)) end
     printError(err)
 end

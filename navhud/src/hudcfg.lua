@@ -1,4 +1,4 @@
--- version: 1
+-- version: 2
 -- hudcfg: HUD settings for NavHUD (pure logic, no peripheral calls).
 --
 -- cfg = { elements = { [name] = { on = bool, corner = corner } },
@@ -9,11 +9,12 @@
 
 local hudcfg = {}
 
-hudcfg.ELEMENTS = { "status", "card", "radar", "messages" } -- also the stacking order in a corner
-hudcfg.DEFAULT_CORNER = { status = "topleft", card = "topright", radar = "topleft", messages = "bottom" }
+hudcfg.ELEMENTS = { "status", "card", "alerts", "radar", "messages" } -- also the stacking order in a corner
+hudcfg.DEFAULT_CORNER = { status = "topleft", card = "topright", alerts = "topright", radar = "topleft",
+  messages = "bottom" }
 hudcfg.CORNERS = { topleft = true, topright = true, bottomleft = true, bottomright = true, bottom = true }
 local ALIAS = { nav = "card", navcard = "card", msg = "messages", message = "messages", toasts = "messages",
-  panel = "radar", tl = "topleft", tr = "topright", bl = "bottomleft", br = "bottomright" }
+  panel = "radar", alert = "alerts", tl = "topleft", tr = "topright", bl = "bottomleft", br = "bottomright" }
 hudcfg.COLOR_KEYS = { route = true, trusted = true, stranger = true }
 
 -- Minecraft's chat colour names (and a few common extras).
@@ -92,13 +93,20 @@ function hudcfg.listText(cfg)
   return "HUD: " .. table.concat(t, ", ") .. ". Colours: " .. table.concat(c, ", ") .. "."
 end
 
--- Three short lines (HUD messages, max ~60 characters each).
+-- Three short lines (HUD messages, at most 60 characters each): status, card
+-- and alerts; radar and messages; colours. Corners are shortened (tl, tr, ...).
+local SHORT = { topleft = "tl", topright = "tr", bottomleft = "bl", bottomright = "br", bottom = "bottom" }
 function hudcfg.listLines(cfg)
-  local t, c = parts(cfg)
-  return { t[1] .. ", " .. t[2], t[3] .. ", " .. t[4], table.concat(c, ", ") }
+  local t = {}
+  for _, e in ipairs(hudcfg.ELEMENTS) do
+    local v = cfg.elements[e]
+    t[e] = ("%s %s %s"):format(e, v.on and "on" or "off", SHORT[v.corner])
+  end
+  local _, c = parts(cfg)
+  return { t.status .. ", " .. t.card .. ", " .. t.alerts, t.radar .. ", " .. t.messages, table.concat(c, ", ") }
 end
 
-hudcfg.USAGE = "Usage: !hud | !hud <status|card|radar|messages> on|off | !hud move <element> " ..
+hudcfg.USAGE = "Usage: !hud | !hud <status|card|alerts|radar|messages> on|off | !hud move <element> " ..
   "<topleft|topright|bottomleft|bottomright|bottom> | !hud color <route|trusted|stranger> <name|RRGGBB|default> | !hud reset"
 
 -- Apply a "!hud ..." argument string. Returns changed(bool), reply text.

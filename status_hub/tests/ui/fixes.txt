@@ -28,7 +28,7 @@ cfg "{ channel = 4210, key = [[test]] }"
 detach monitor
 start
 # B4: terminal lines wrap instead of being cut; flags have their own line
-expectterm "4x3 or larger"
+expectterm "monitor none"
 monitor 15 10 left
 expect "Monitor too"
 expect "need 4x3"
@@ -36,7 +36,7 @@ detach monitor
 monitor 79 38
 detach modem
 wait 1
-expectterm "Flags: NO MODEM"
+expectterm "no modem"
 modem back
 wait 1
 
@@ -57,7 +57,7 @@ loop m off
 sender o 6
 warn o "after timer lost" "x"
 wait 60
-expect "m offline"
+expect "m                offline"
 expecthudrecent 5
 wait 7200
 expecthudrecent 5
@@ -73,11 +73,11 @@ sender p 7 loop
 wait 12
 pause 300
 wait 3
-expectnot "p offline"
+expectnot "p                offline"
 expectterm "offline timers restarted"
 loop p off
 wait 50
-expect "p offline"
+expect "p                offline"
 
 
 # B9: a redraw error does not freeze the monitor or stop the HUD message
@@ -98,11 +98,15 @@ put hub_state { v = 1, nextId = 2, records = { { id = 1, kind = "event", skey = 
 start
 expectstate running
 expectfile hub_state.bad
-expect "No sources heard"
+# A5: the lost state is raised (and the old records are gone)
+expect "Unreadable file: hub_state"
+expectnot " T "
 stop
 put hub_state { v = 1, nextId = 2, records = { { id = 1, kind = "cond", key = "k", skey = "1:a", src = "a", cid = 1, sev = "crit", title = "T", detail = "", cleared = "x", first = 0, last = 0, order = 0, raised = 0, count = 1 } }, sources = {} }
 start
 expectstate running
-expect "No sources heard"
+# A5: the lost state is raised (and the old records are gone)
+expect "Unreadable file: hub_state"
+expectnot " T "
 # (the monerror section above logs errors on purpose, so only check it kept running)
 expectstate running

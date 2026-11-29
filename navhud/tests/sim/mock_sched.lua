@@ -131,6 +131,16 @@ function det.getPlayerPos(name)
     yaw = p.yaw or 0, pitch = 0, eyeHeight = 1.62 }
 end
 
+-- side modem (base status hub): MOCK.modemSide = "back" attaches one;
+-- MOCK.modemWired = true makes it a wired one. Transmits go to MOCK.sent.
+MOCK.open, MOCK.sent = {}, {}
+local modem = {}
+function modem.open(ch) MOCK.open[ch] = true end
+function modem.close(ch) MOCK.open[ch] = nil end
+function modem.isOpen(ch) return MOCK.open[ch] == true end
+function modem.isWireless() return not MOCK.modemWired end
+function modem.transmit(ch, reply, msg) MOCK.sent[#MOCK.sent + 1] = { ch = ch, reply = reply, msg = msg } end
+
 peripheral = {}
 function peripheral.find(t)
   if t == "ar_controller" then return ar end
@@ -149,12 +159,28 @@ function peripheral.getNames()
 end
 function peripheral.getType(n)
   if n == "right" then return "ar_controller" end
+  if MOCK.modemSide and n == MOCK.modemSide then return "modem" end
+  if n ~= "left" and n ~= "top" then return nil end
   if n == "top" then return MOCK.detector and (MOCK.detTypeName or "player_detector") or nil end
   return MOCK.noChat and "modem" or "chatBox"
+end
+function peripheral.isPresent(n) return peripheral.getType(n) ~= nil end
+function peripheral.call(n, method, ...)
+  if n == MOCK.modemSide or (n == "left" and MOCK.noChat) then return modem[method](...) end
+  local p = peripheral.wrap(n)
+  if not p or not p[method] then error("No such method " .. tostring(method), 2) end
+  return p[method](...)
 end
 function peripheral.wrap(n)
   if n == "right" then return ar elseif n == "top" then return MOCK.detector and det or nil end
   return chat
+end
+function MOCK.attachModem(side) MOCK.modemSide = side or "back"; os.queueEvent("peripheral", MOCK.modemSide) end
+function MOCK.detachModem() local s = MOCK.modemSide; MOCK.modemSide = nil; os.queueEvent("peripheral_detach", s) end
+-- a hub message arriving on the side modem (only if it is open on that channel)
+function hubMsg(msg, ch)
+  ch = ch or 4210
+  if MOCK.modemSide and MOCK.open[ch] then coroutine.yield({ "modem_message", MOCK.modemSide, ch, ch, msg, 10 }) end
 end
 function MOCK.attachDetector() MOCK.detector = true; os.queueEvent("peripheral", "top") end
 

@@ -66,7 +66,7 @@ function SCENARIO()
       if select(2, m.msg:gsub("!%a+ ", "")) > 1 then oneEach = false end
     end
   end
-  check("every help line delivered once", lines == 22, lines)
+  check("every help line delivered once", lines == 23, lines)
   check("help went only to the asker", onlyAsker)
   check("one command per message", oneEach)
   unwear("Alex")

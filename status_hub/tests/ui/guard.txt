@@ -1,0 +1,66 @@
+# Save guard (merged-hud-alerts.md 1.3, AC 7a): hub_state is written only
+# after a load in this run completed. A hub_state as the old hub saved it:
+put hub_state { v = 1, nextId = 2, records = { { id = 1, kind = "event", skey = "5:smelter", src = "smelter", cid = 5, sev = "warn", title = "Old alert", detail = "from the old hub", first = 1767225000000, last = 1767225000000, order = 1767225000000, raised = 1767225000000, count = 1, acked = false, hud = true } }, sources = { ["5:smelter"] = { src = "smelter", cid = 5, boot = 1, lastSeq = 1, bootFirst = 1767225000000, lastHeard = 1767225000000, monitored = true, open = {} } } }
+snapfile hub_state
+
+# 1. NavHUD crashes before the hub load: its crash path saves nothing
+fault before
+start
+expectstate crashed
+expectsame hub_state
+expectnofile hub_state.tmp
+fault none
+
+# 2. reading hub_state fails during the load: alerts off, nothing written ever
+failreads on
+start
+expectstate running
+expectterm "Alerts off"
+sender smelter 5 loop
+wait 2
+crit smelter "Out of fuel"
+wait 12
+chat "!ack all"
+expectreply "Alerts off"
+stop
+expectsame hub_state
+start
+crash
+expectstate crashed
+expectsame hub_state
+failreads off
+
+# 3. hub_state unreadable and it cannot be moved to hub_state.bad: the hub runs, saves nothing
+put hub_state {{{ not a table
+snapfile hub_state
+failmoves on
+start
+expectstate running
+expectterm "could not be moved"
+expectnofile hub_state.bad
+crit smelter "Still shown"
+wait 1
+expect "Still shown"
+# (the sender still carries its earlier "Out of fuel" event; A5: "Unreadable file: hub_state")
+expecthud 3 0 "smelter: Still shown"
+expect "Unreadable file: hub_state"
+tap "Still shown"
+tap "Ack"
+wait 12
+stop
+expectsame hub_state
+expectnofile hub_state.tmp
+failmoves off
+
+# 4. a normal load: the old records are there, and saving works again
+put hub_state { v = 1, nextId = 2, records = { { id = 1, kind = "event", skey = "5:smelter", src = "smelter", cid = 5, sev = "warn", title = "Old alert", detail = "from the old hub", first = 1767225000000, last = 1767225000000, order = 1767225000000, raised = 1767225000000, count = 1, acked = false, hud = true } }, sources = { ["5:smelter"] = { src = "smelter", cid = 5, boot = 1, lastSeq = 1, bootFirst = 1767225000000, lastHeard = 1767225000000, monitored = true, open = {} } } }
+start
+expect "Old alert"
+chat "!alerts 1"
+expectreply "#1 WARN smelter (computer 5): Old alert - from the old hub"
+crash
+expectstate crashed
+start
+tap "History"
+expect "Old alert"
+expectnoerrors

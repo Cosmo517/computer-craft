@@ -15,6 +15,7 @@ SRC = os.path.join(REPO, "src")
 TESTS = os.path.join(REPO, "tests")
 SIM = os.path.join(TESTS, "sim")
 FIX = os.path.join(SIM, "fixtures")
+ROOT = os.path.dirname(REPO)
 VENV = os.path.join(REPO, ".venv")
 VPY = os.path.join(VENV, "Scripts", "python.exe") if os.name == "nt" else os.path.join(VENV, "bin", "python")
 
@@ -39,9 +40,14 @@ def is_game_folder(path):
     return "/computercraft/computer/" in p or "/saves/" in p
 
 
+HUB_FILES = [os.path.join(ROOT, "libs", "notify.lua"), os.path.join(ROOT, "libs", "ButtonManager.lua")] +     [os.path.join(ROOT, "status_hub", f) for f in ("hublib.lua", "hubapp.lua", "hubui.lua")]
+
+
 def fresh_dir():
     d = tempfile.mkdtemp(prefix="navhud_test_")
     assert not is_game_folder(d), d
+    for f in HUB_FILES:  # NavHUD is also the base status hub
+        shutil.copy(f, d)
     for f in os.listdir(SRC):
         if f.endswith(".lua"):
             shutil.copy(os.path.join(SRC, f), d)
@@ -66,6 +72,13 @@ def run_lua(d, prog, extras, engine=None):
 def put(d, fixture, name):
     shutil.copy(os.path.join(FIX, fixture), os.path.join(d, name))
 
+
+# hub_state as the old status hub saved it (one warn event from computer 5)
+OLD_HUB_STATE = ('{ v = 1, nextId = 2, records = { { id = 1, kind = "event", skey = "5:smelter", src = "smelter", '
+                 'cid = 5, sev = "warn", title = "Old alert", detail = "from the old hub", first = 1000, last = 1000, '
+                 'order = 1000, raised = 1000, count = 1, acked = false, hud = true } }, sources = { ["5:smelter"] = '
+                 '{ src = "smelter", cid = 5, boot = 1, lastSeq = 1, bootFirst = 1000, lastHeard = 1000, '
+                 'monitored = true, open = {} } } }')
 
 RADAR12 = ('{ zones = { { x = 208.15, y = 64, z = -108.68, dim = "overworld", r = 50, name = "base" } }, '
            'trusted = { gammerpro2000 = "GammerPro2000" } }')
@@ -93,6 +106,21 @@ def setup_scen(name, d):
     if name == "scen18":  # a corrupt hud.cfg must be tolerated
         with open(os.path.join(d, "hud.cfg"), "w") as f:
             f.write("{ elements = { card = {{{ broken")
+    if name == "scen20":  # the base status hub inside NavHUD
+        with open(os.path.join(d, "basehub.cfg"), "w") as f:
+            f.write('{ channel = 4210, key = "k" }')
+        with open(os.path.join(d, "radar.db"), "w") as f:
+            f.write('{ zones = {}, trusted = { steve = "Steve" } }')
+    if name in ("scen21", "scen22", "scen23"):  # hub missing a module / a crash: hub_state from the old hub
+        with open(os.path.join(d, "hub_state"), "wb") as f:
+            f.write(OLD_HUB_STATE.encode("utf-8"))
+        with open(os.path.join(d, "radar.db"), "w") as f:
+            f.write('{ zones = {}, trusted = { steve = "Steve" } }')
+    if name == "scen21":
+        os.remove(os.path.join(d, "hubapp.lua"))
+    if name == "scen22":
+        os.remove(os.path.join(d, "notify.lua"))
+        shutil.copy(os.path.join(SIM, "scen21.lua"), d)
     if name == "scen16":  # the user's current files, loaded unchanged
         put(d, "graph_current.txt", "nav.db")
         put(d, "radar_current.txt", "radar.db")

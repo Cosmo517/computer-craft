@@ -1,7 +1,11 @@
--- version: 1
+-- version: 2
 -- NavHUD: AR waypoint navigation and base radar for CC: AR goggles.
 -- Needs: an AR Controller and an Advanced Peripherals Chat Box attached to this
 -- computer; optional: an Advanced Peripherals Player Detector (radar).
+-- It is also the base status hub: alerts from notify.lua senders show in an
+-- ALERTS goggle panel and with !alerts / !ack; an optional advanced monitor
+-- shows the full hub screen (hubapp.lua, hubui.lua, hublib.lua, notify.lua;
+-- without them NavHUD runs as before and says "Alerts off").
 -- Run:  navhud      (see NAVHUD.md for commands)
 -- Logic lives in navlib.lua / radarlib.lua (tested by navtest.lua / radartest.lua);
 -- this file does peripherals, chat and drawing.
@@ -111,6 +115,10 @@ local C = {
   RADAR_NOTE = 0xFFAAAAAA,
   ESP_TRUSTED = 0xFF55FF55,
   ESP_STRANGER = 0xFFFF5555,
+  -- alerts panel (base status hub)
+  ALERT_TITLE = 0xFFFFFF55,
+  ALERT_CRIT = 0xFFFF5555,
+  ALERT_WARN = 0xFFFFAA00,
 }
 
 ---------------------------------------------------------------------------
@@ -187,6 +195,31 @@ local demo = nil             -- !radar demo: fake players (radarlib.newDemo); ne
 local hud = hudcfg.new()     -- !hud settings, saved in hud.cfg
 local visitLog = {}          -- visit log entries, oldest first (real ones saved in visits.db)
 local visitState = visits.newState()
+-- Base status hub (hubapp.lua): app = the running hub, or nil with off = the
+-- reason; n = notify for NavHUD's own alerts (a do-nothing stub while off).
+local alerts = { n = setmetatable({}, { __index = function() return function() end end }), failing = {},
+  off = "not started" }
+
+-- Calls a hub function, protected: a hub error never stops navigation and a
+-- repeated one is printed once.
+function alerts.call(fn, ...)
+  if not alerts.app then return end
+  local ok, err = pcall(alerts.app[fn], ...)
+  if not ok then
+    err = "Alerts error: " .. tostring(err)
+    if err ~= alerts.lastErr then print(err) end
+    alerts.lastErr = err
+  end
+end
+
+-- "Save failed: <file>" once per streak of failed saves of that file.
+function alerts.saved(name, ok, err)
+  if ok then alerts.failing[name] = nil
+  elseif not alerts.failing[name] then
+    alerts.failing[name] = true
+    alerts.n.warn("Save failed: " .. name, tostring(err or "disk full or read-only") .. "; the old file was kept.")
+  end
+end
 
 -- Colours that !hud color can change (nil setting = the built-in default).
 local function routeRGB() return hud.colors.route or C.ROUTE_RGB end
@@ -220,6 +253,7 @@ local saveFailedAt = nil
 local function saveGraph()
   savedVersion = graph.version
   local ok, err = store.writeSafe(DB, nav.serialize(graph))
+  alerts.saved(C.DB_NAME, ok, err)
   if not ok then
     saveFailedAt = os.clock()
     print("WARNING: save failed (" .. tostring(err) .. "); nav.db unchanged, will retry")
@@ -228,17 +262,17 @@ local function saveGraph()
   saveFailedAt = nil
 end
 
-local function saveRadar() store.save(RADAR_DB, radar.serialize(radarDb)) end
-local function saveHud() store.save(HUD_CFG, hudcfg.serialize(hud)) end
-local function saveVisits() store.save(VISITS_DB, visits.serialize(visitLog)) end
+local function saveRadar() alerts.saved(C.RADAR_DB_NAME, store.save(RADAR_DB, radar.serialize(radarDb))) end
+local function saveHud() alerts.saved(C.HUD_CFG_NAME, store.save(HUD_CFG, hudcfg.serialize(hud))) end
+local function saveVisits() alerts.saved(C.VISITS_DB_NAME, store.save(VISITS_DB, visits.serialize(visitLog))) end
 
 -- Missing or broken hud.cfg: the default HUD (a broken file is left alone
--- until the next !hud change rewrites it).
+-- until the next !hud change rewrites it). Returns cfg, message, "bad" if broken.
 local function loadHud()
   local text = store.read(HUD_CFG)
   if text == nil then return hudcfg.new(), "default HUD" end
   local cfg, warn = hudcfg.deserialize(text)
-  return cfg, warn or "loaded hud.cfg"
+  return cfg, warn or "loaded hud.cfg", warn and "bad"
 end
 
 ---------------------------------------------------------------------------
@@ -593,7 +627,8 @@ end
 -- Returns a phrase for the refusal, or nil if anyone may use it.
 local TRUSTED_CMDS = { ["!wp"] = "edit the graph", ["!dest"] = "edit the graph", ["!link"] = "edit the graph",
   ["!unlink"] = "edit the graph", ["!undo"] = "undo graph changes", ["!redo"] = "redo graph changes",
-  ["!hud"] = "change the HUD", ["!log"] = "see the visit log" }
+  ["!hud"] = "change the HUD", ["!log"] = "see the visit log", ["!alerts"] = "see alerts", ["!alert"] = "see alerts",
+  ["!ack"] = "acknowledge alerts" }
 local function trustNeeded(cmd, rest)
   if TRUSTED_CMDS[cmd] then return TRUSTED_CMDS[cmd] end
   if cmd == "!nav" or cmd == "!navigate" then
@@ -634,6 +669,7 @@ local HELP = {
     "!log clear - empty the visit log (trusted)",
     "!radar help - radar commands",
     "!hud help - screen settings commands (trusted)",
+    "!alerts help - alert commands (trusted)",
   },
   radar = {
     "!radar - radar status",
@@ -652,7 +688,7 @@ local HELP = {
   },
   hud = {
     "!hud - show the screen settings",
-    "!hud <status|card|radar|messages> on|off - show or hide a panel",
+    "!hud <status|card|alerts|radar|messages> on|off - show or hide a panel",
     "!hud move <panel> <topleft|topright|bottomleft|bottomright|bottom>",
     "!hud color <route|trusted|stranger> <name|RRGGBB|default>",
     "!hud reset - back to the default screen",
@@ -1106,7 +1142,21 @@ local COMMANDS = {
   ["!unlink"] = function(user, rest) cmdLink(user, true, rest) end,
   ["!undo"] = function(user) cmdUndo(user, false) end,
   ["!redo"] = function(user) cmdUndo(user, true) end,
+  ["!alerts"] = function(user, rest) alerts.cmd(user, "!alerts", rest) end,
+  ["!alert"] = function(user, rest) alerts.cmd(user, "!alerts", rest) end, -- alias (not in help)
+  ["!ack"] = function(user, rest) alerts.cmd(user, "!ack", rest) end,
 }
+
+-- !alerts / !ack (trusted): the hub answers through reply (HUD + chat) or as
+-- private chat lines (the help queue) with an optional HUD line.
+function alerts.cmd(user, cmd, rest)
+  local function say(text) reply(user, text) end
+  if not alerts.app then return say("Alerts off: " .. alerts.off) end
+  alerts.app.command(cmd, rest, say, function(lines, toast)
+    sendHelp(user, lines)
+    if toast then addToast(user, toast) end
+  end)
+end
 
 local function handleChat(user, message)
   if type(user) ~= "string" or type(message) ~= "string" or message:sub(1, 1) ~= "!" then return end
@@ -1213,15 +1263,29 @@ local function drawStatus()
 end
 
 -- Navigation card (top-right by default). Box: 4 px padding around the
--- background, 2 below it.
-local function drawCard(lines)
+-- background, 2 below it. name: the panel ("card", or "alerts" for the
+-- alerts panel, which looks the same).
+local function drawCard(lines, name)
+  name = name or "card"
   local width = 100
   for _, l in ipairs(lines) do width = math.max(width, #l[1] * 6 + 12) end
-  local p = newPanel("card", width + 8, 12 + #lines * 11)
-  pRect(p, "hud.card.bg", C.CARD_BG, 4, 4, 4 + width, 10 + #lines * 11, 0)
+  local p = newPanel(name, width + 8, 12 + #lines * 11)
+  pRect(p, "hud." .. name .. ".bg", C.CARD_BG, 4, 4, 4 + width, 10 + #lines * 11, 0)
   for i, l in ipairs(lines) do
-    pText(p, "hud.card.l" .. i, l[2], 10, 8 + (i - 1) * 11, l[1], false, 1)
+    pText(p, "hud." .. name .. ".l" .. i, l[2], 10, 8 + (i - 1) * 11, l[1], false, 1)
   end
+end
+
+-- Alerts panel (below the card by default): the unacknowledged warn and
+-- crit alerts, crit first, then newest. Nothing while there are none.
+function alerts.draw()
+  if not alerts.app then return end
+  local ok, v = pcall(alerts.app.view)
+  if not ok or type(v) ~= "table" or #v.lines == 0 then return end
+  local lines = { { "ALERTS (" .. (#v.lines + v.more) .. ")", C.ALERT_TITLE } }
+  for _, l in ipairs(v.lines) do lines[#lines + 1] = { l.text, l.sev == "crit" and C.ALERT_CRIT or C.ALERT_WARN } end
+  if v.more > 0 then lines[#lines + 1] = { "+" .. v.more .. " more (!alerts)", C.CARD_TEXT } end
+  drawCard(lines, "alerts")
 end
 
 -- HUD messages (bottom-centre by default), oldest on top. Box: 2 px padding.
@@ -1553,7 +1617,22 @@ local function radarAlerts(wearers)
     else text = "Already inside: " .. table.concat(e.names, ", ") end
     print("RADAR: " .. text)
     if v then reply(v.name, text, nil, true) else addToast("NavHUD", text) end
+    alerts.intruder(e)
   end
+end
+
+-- Intruders also go to the hub's History (info: never in the panel). Demo
+-- players are left out.
+function alerts.intruder(e)
+  local demoName = {}
+  for _, n in ipairs(radar.DEMO_NAMES) do demoName[n:lower()] = true end
+  if e.kind == "enter" then
+    if not demoName[e.name:lower()] then alerts.n.info("Intruder: " .. e.name, "entered " .. e.zone) end
+    return
+  end
+  local real = {}
+  for _, n in ipairs(e.names) do if not demoName[n:lower()] then real[#real + 1] = n end end
+  if #real > 0 then alerts.n.info("Players already inside", table.concat(real, ", ")) end
 end
 
 local function drawRadar(wearers)
@@ -1620,6 +1699,7 @@ local function tick()
   panels = {}
   drawStatus()
   if navState then drawNav(wearers) end
+  alerts.draw()
   if editMode then drawEdit(wearers) elseif editBuilt or next(editDrawn) then clearEdit() end
   drawRadar(wearers)
   drawToasts() -- last: replies made while drawing this frame (e.g. "Arrived") show at once
@@ -1740,6 +1820,7 @@ local function mainLoop()
       chatBox, chatBoxName = findChatBox()
       if chatBox then print("Chat box attached: " .. chatBoxName) end
     end
+    alerts.poll(ev)
     if graph.version ~= savedVersion or (saveFailedAt and os.clock() - saveFailedAt > C.SAVE_RETRY_SECS) then
       local ok, err = pcall(saveGraph)
       if not ok then print("Save failed: " .. tostring(err)) end
@@ -1759,17 +1840,54 @@ local function mainLoop()
   end
 end
 
+-- Hub events and the 1 s hub tick, from the main loop (every event). The
+-- AR frame is redrawn only when the goggle lines change.
+function alerts.poll(ev)
+  if not alerts.app then return end
+  local n = ev[1]
+  if n == "modem_message" or n == "monitor_touch" or n == "monitor_resize" or n == "peripheral"
+    or n == "peripheral_detach" then
+    alerts.call("handle", ev)
+  end
+  local t = os.epoch("utc")
+  if not alerts.tickAt or t - alerts.tickAt >= 1000 or t < alerts.tickAt then
+    alerts.tickAt = t
+    alerts.call("tick")
+  end
+  local ok, changed = pcall(alerts.app.takeChanged)
+  if ok and changed then dirty = true end
+end
+
+-- First thing in main (before the loads below, which post alerts): the hub
+-- loads hub_state, then takes NavHUD's own alerts. Any failure: alerts off.
+function alerts.start()
+  local ok, mod = pcall(require, "hubapp")
+  local started, err = false, mod
+  if ok then started, err = pcall(mod.start, { dir = progDir, log = print }) end
+  if started then
+    alerts.app, alerts.off, alerts.n = mod, nil, require("notify")
+  else
+    alerts.off = (shortErr(err):match("^[^\n]*"):gsub(":%s*$", "")) -- first line ("module 'x' not found")
+    print("Alerts off: " .. alerts.off)
+  end
+end
+
 local function main()
+  alerts.start()
   local loadMsg, status
   graph, loadMsg, status = store.loadWithBackups(DB, nav.deserialize, nav.new, C.BACKUPS)
   if status == "missing" then loadMsg = loadMsg .. ", starting empty" end
   savedVersion = graph.version
   if status == "loaded" then store.rotateBackups(DB, C.BACKUPS) end
+  if status == "bad" or status == "restored" then alerts.n.warn("Unreadable file: " .. C.DB_NAME, loadMsg) end
   local radarMsg
-  radarDb, radarMsg = store.load(RADAR_DB, radar.deserialize, radar.new)
+  radarDb, radarMsg, status = store.load(RADAR_DB, radar.deserialize, radar.new)
+  if status == "bad" then alerts.n.warn("Unreadable file: " .. C.RADAR_DB_NAME, radarMsg) end
   local hudMsg, visitMsg
-  hud, hudMsg = loadHud()
-  visitLog, visitMsg = store.load(VISITS_DB, visits.deserialize, function() return {} end)
+  hud, hudMsg, status = loadHud()
+  if status == "bad" then alerts.n.warn("Unreadable file: " .. C.HUD_CFG_NAME, hudMsg) end
+  visitLog, visitMsg, status = store.load(VISITS_DB, visits.deserialize, function() return {} end)
+  if status == "bad" then alerts.n.warn("Unreadable file: " .. C.VISITS_DB_NAME, visitMsg) end
   pcall(ar.setLabel, "NavHUD")
   ar.clear()
   ar.update()
@@ -1790,8 +1908,11 @@ end
 local ok, err = pcall(main)
 cleanup()
 if ok then
+  alerts.call("stop") -- saves hub_state
   print("NavHUD stopped.") -- normal exit (Ctrl+T): startup.lua does not restart
 else
+  alerts.n.crit("NavHUD crashed", shortErr(err))
+  alerts.call("stop")
   -- exit with an error so startup.lua knows to restart us
   error("NavHUD crashed: " .. tostring(err), 0)
 end

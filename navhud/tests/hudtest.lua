@@ -38,7 +38,20 @@ do
   ch = H.command(c, "color route default")
   check("colour back to default", ch and c.colors.route == nil)
   ch, msg = H.command(c, "")
-  check("list", not ch and msg:find("^HUD: status on topleft, card on topright, radar on topright"), msg)
+  check("list", not ch and msg:find("^HUD: status on topleft, card on topright, alerts on topright, radar on topright"), msg)
+  local ll = H.listLines(c)
+  check("listLines: short corner names", ll[1] == "status on tl, card on tr, alerts on tr" and
+    ll[2] == "radar on tr, messages on br", ll[1] .. " / " .. ll[2])
+  ch = H.command(c, "alert off")
+  check("alias alert = alerts", ch and c.elements.alerts.on == false)
+  H.command(c, "alerts on")
+  local worst = H.new()
+  for _, e in ipairs(H.ELEMENTS) do worst.elements[e] = { on = false, corner = "bottomright" } end
+  worst.colors = { route = 0xFFFFFF, trusted = 0xFFFFFF, stranger = 0xFFFFFF }
+  local longest = 0
+  for _, l in ipairs(H.listLines(worst)) do longest = math.max(longest, #l) end
+  check("listLines: at most 60 characters", longest <= 60, longest)
+  check("usage names alerts", H.USAGE:find("card|alerts|radar", 1, true) ~= nil)
   check("listLines: 3 short lines", #H.listLines(c) == 3 and #H.listLines(c)[3] <= 60)
   ch, msg = H.command(c, "sparkles on")
   check("unknown element -> usage", not ch and msg:find("^Usage"))
@@ -52,6 +65,9 @@ end
 do
   local c, w = H.deserialize(nil)
   check("missing file: defaults, no warning", c.elements.card.on and w == nil)
+  c, w = H.deserialize('{ elements = { card = { on = false, corner = "topleft" } }, colors = {} }')
+  check("old hud.cfg (no alerts entry): alerts default", w == nil and c.elements.alerts.on and
+    c.elements.alerts.corner == "topright" and c.elements.card.on == false)
   c, w = H.deserialize("{{{ not lua")
   check("corrupt file: defaults + warning", c.elements.card.corner == "topright" and w ~= nil)
   c, w = H.deserialize('{ elements = { card = { on = false, corner = "nowhere" }, bogus = 1 }, colors = { route = "red", trusted = 255 } }')

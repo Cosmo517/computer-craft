@@ -1,4 +1,4 @@
--- version: 1
+-- version: 2
 -- notify.lua: post base status notifications to the status hub.
 --
 -- Include in every program (works even when this file is missing):
@@ -14,6 +14,9 @@
 --   notify.raise(key, "warn"|"crit", title, detail), notify.clear(key)   conditions
 --   notify.loop()  never returns (add to parallel.waitForAny), or notify.tick() at least every 1 s
 --   notify.config(dir) -> { channel, key, found }
+--   notify.deliver(fn)  from then on every snapshot goes to fn(msg) instead of
+--                       the modems (NavHUD uses it for its own alerts: a
+--                       computer does not hear its own modem messages)
 --
 -- Rules: never errors, never prints, never yields (except inside loop).
 -- Sends the raw modem API only, on modems directly on a side of the computer.
@@ -50,6 +53,7 @@ local pending = false  -- a change is waiting to be sent
 local critPending = false
 local lastSend = nil
 local cfg = nil
+local deliverTo = nil  -- notify.deliver: snapshots go here instead of the modems
 
 local function clean(v, max)
     if v == nil then return "" end
@@ -94,6 +98,8 @@ local function readConfig(dir)
     if t.key ~= nil then
         if type(t.key) == "string" then out.key = t.key
         else problems[#problems + 1] = "key must be text in quotes" end
+    elseif text:find("key%s*=") then -- key = mykey (no quotes) reads as nil: not "no key"
+        problems[#problems + 1] = "key must be text in quotes"
     end
     for k in pairs(t) do
         if k ~= "channel" and k ~= "key" then problems[#problems + 1] = "unknown setting " .. tostring(k) end
@@ -138,6 +144,10 @@ local function send(t)
     pruneEvents(t)
     counter = counter + 1
     lastSend, pending, critPending = t, false, false
+    if deliverTo then
+        pcall(deliverTo, snapshot(t))
+        return
+    end
     local sides = sideModems()
     if #sides == 0 then return end -- the next snapshot carries the full state anyway
     local msg = snapshot(t)
@@ -211,6 +221,10 @@ function notify.setup(name)
         if src == "" then src = "unnamed" end
         cfg = notify.config()
     end)
+end
+
+function notify.deliver(fn)
+    if type(fn) == "function" then deliverTo = fn end
 end
 
 function notify.info(title, detail, opts) pcall(post, "info", title, detail, opts) end

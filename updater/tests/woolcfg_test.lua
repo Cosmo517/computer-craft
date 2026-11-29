@@ -27,7 +27,27 @@ local NET = { ["a:1"] = { types = CHEST }, ["a:2"] = { types = CHEST }, ["a:3"] 
 -- Runs the farm. Returns { names = {r, d, s}, vars } if it got to the
 -- peripherals, or { stopped = true, out = lines, touched = what it touched }.
 -- Only peripheral.isPresent/getType may be used before it starts.
--- opts: devices (default NET), ctrlT (seconds)
+-- opts: devices (default NET), ctrlT (seconds), noNotify (no notify.lua)
+-- A recording notify stub (r.notify): events, raised/cleared conditions, ticks.
+local function recorder(c)
+    local n = { events = {}, conds = {}, raised = {}, cleared = {}, ticks = 0 }
+    function n.setup(name) n.source = name end
+    for _, sev in ipairs({ "info", "warn", "crit" }) do
+        n[sev] = function(title, detail) n.events[#n.events + 1] = { t = c.time, sev = sev, title = title, detail = detail } end
+    end
+    function n.raise(key, sev, title, detail)
+        if not n.conds[key] then n.raised[#n.raised + 1] = { t = c.time, key = key, sev = sev, title = title, detail = detail } end
+        n.conds[key] = { sev = sev, title = title, detail = detail }
+    end
+    function n.clear(key)
+        if n.conds[key] then n.cleared[#n.cleared + 1] = { t = c.time, key = key } end
+        n.conds[key] = nil
+    end
+    function n.tick() n.ticks = n.ticks + 1 end
+    function n.loop() error("notify.loop is not reached in this test") end
+    return n
+end
+
 local function start(cfgText, opts)
     opts = opts or {}
     local devices = opts.devices or NET
@@ -41,7 +61,14 @@ local function start(cfgText, opts)
         if d.at and not d.silent then c:push(d.at, { "peripheral", name }) end
     end
     if opts.ctrlT then c:push(opts.ctrlT, { "terminate" }) end
-    rawset(env, "require", function() return {} end)
+    local rec = recorder(c)
+    rawset(env, "require", function(name)
+        if name == "notify" then
+            if opts.noNotify then error("module 'notify' not found", 2) end
+            return rec
+        end
+        return {}
+    end)
     rawset(env, "peripheral", setmetatable({
         isPresent = function(name) return visible(name) and true or false end,
         getType = function(name)
@@ -70,12 +97,12 @@ local function start(cfgText, opts)
     local ok, err = pcall(f)
     if err == "STOP" and got then
         return { names = { got.retrieveChestName, got.depositChestName, got.shearsChestName }, vars = got,
-            time = c.time, text = table.concat(c.out, "\n"), out = c.out, touched = touched }
+            time = c.time, text = table.concat(c.out, "\n"), out = c.out, touched = touched, notify = rec }
     end
     local same = true
     for _, d in ipairs(DATA) do if c:get(d) ~= "data" then same = false end end
     return { stopped = ok, err = err, out = c.out, text = table.concat(c.out, "\n"), touched = touched, dataSame = same,
-        time = c.time }
+        time = c.time, notify = rec }
 end
 
 local function stopsCleanly(label, r, mustSay, reasonLine)
@@ -179,5 +206,119 @@ local cases = {
 for _, case in ipairs(cases) do
     stopsCleanly("broken wool.cfg (" .. case[1] .. ")", start(case[2]), { case[3], "edit wool.cfg" }, true)
 end
+-- base alerts (merged-hud-alerts.md 3.2)
+local function titled(res, title)
+    local list = {}
+    for _, e in ipairs(res.notify.events) do if e.title == title then list[#list + 1] = e end end
+    return list
+end
+r = start(CFG)
+check("alerts: notify.setup(\"wool\")", r.notify.source == "wool")
+local nc = titled(r, "Wool farm not configured")
+check("not configured: one 'Wool farm not configured' crit with the first lines", #nc == 1 and nc[1].sev == "crit"
+    and nc[1].detail:find("set these chests in wool.cfg first", 1, true), nc[1] and nc[1].detail)
+r = start("return 5")
+nc = titled(r, "Wool farm not configured")
+check("broken wool.cfg: 'Wool farm not configured' names the problem", #nc == 1
+    and nc[1].detail:find("it must return a table", 1, true), nc[1] and nc[1].detail)
+r = start(typo, { ctrlT = 50 })
+local ch = r.notify.raised[1]
+check("chests missing 30 s: 'Wool farm waiting for chests' crit with the problem lines", ch and ch.key == "chests"
+    and ch.sev == "crit" and ch.t >= 30 and ch.t <= 35 and ch.detail:find("deposit = a:22: not found", 1, true),
+    ch and (ch.t .. " " .. ch.detail))
+check("chests missing: notify.tick() at each wake", r.notify.ticks >= 9, r.notify.ticks)
+check("chests missing, Ctrl+T: stops cleanly, no event sent", r.stopped == true and #r.notify.events == 0)
+r = start(typo, { ctrlT = 25 })
+check("chests missing under 30 s: no alert", #r.notify.raised == 0)
+local later = { ["a:1"] = { types = CHEST }, ["a:2"] = { types = CHEST, at = 41 }, ["a:3"] = { types = CHEST } }
+r = start('return { retrieve = "a:1", deposit = "a:2", shears = "a:3" }', { devices = later })
+check("chest found after the alert: the condition is cleared", r.names and r.notify.raised[1] and r.notify.cleared[1]
+    and r.notify.cleared[1].key == "chests" and r.notify.cleared[1].t >= 41 and not r.notify.conds.chests)
+-- without notify.lua: exactly as before
+local plain = start(CFG, { noNotify = true })
+stopsCleanly("no notify.lua, shipped wool.cfg", plain, { "set these chests in wool.cfg first" })
+check("no notify.lua: the same screen", plain.text == start(CFG).text)
+local plainWait = start(typo, { ctrlT = 40, noNotify = true })
+check("no notify.lua: waits for chests, Ctrl+T stops cleanly", plainWait.stopped == true
+    and plainWait.text:find("wool_farm stopped.", 1, true))
+r = start('return { retrieve = "a:1", deposit = "a:2", shears = "a:3" }', { noNotify = true })
+check("no notify.lua: starts with all chests", r.names and table.concat(r.names, ",") == "a:1,a:2,a:3")
+
+-- Unit tests of wool_farm.lua's own functions, cut out of the real file and
+-- compiled after stub locals of the same names (the full farm needs a monitor,
+-- ButtonManager and a chest network: harness deferred, see the playtest rulings).
+local function cut(fromText, toText)
+    local a = assert(FARM:find(fromText, 1, true), "not found: " .. fromText)
+    local b = assert(FARM:find(toText, a, true), "not found: " .. toText)
+    return FARM:sub(a, b - 1)
+end
+local ALERT_SRC = cut("local alert = {", "local chestConfig, configProblem")
+local REBALANCE_SRC = cut("local function rebalanceColor(itemName)", "-- Unassigns any backup chest")
+    .. cut("local function rebalanceAllColors()", "-- Always running via parallel.waitForAny, same as refillShearsLoop.")
+local REPORT_SRC = cut("local function reportError(labelId, what, err)", "------------------------------------------------------------------\n-- DISPLAY REFRESH HELPERS")
+
+-- w: { lists = chest_wool_data, chests = chestsByName, full = { [name] = true }, errs = { [name] = true } }
+local function woolUnit(w)
+    local rec = recorder({ time = 0 })
+    local env = setmetatable({ W = w, REC = rec }, { __index = _G })
+    local src = [[
+local notify = REC
+local WOOL_COLORS = { { name = "White", itemName = "minecraft:white_wool" }, { name = "Red", itemName = "minecraft:red_wool" } }
+local WOOL_ITEM_TO_INFO = {}
+for _, e in ipairs(WOOL_COLORS) do WOOL_ITEM_TO_INFO[e.itemName] = e end
+local chest_wool_data, chestsByName = W.lists, W.chests
+local function logMessage(title, detail) W.logged = (W.logged or 0) + 1 end
+local function unassignEmptyBackups() return 0 end
+local function isChestNearlyFull(chest)
+    if W.errs[chest.name] then error("chest " .. chest.name .. " failed") end
+    return W.full[chest.name] == true
+end
+local function relieveMainChest(itemName, lists, chestName, sourceChest) return 0, true end -- no spare chest
+local ButtonManager = { setText = function() end }
+]] .. ALERT_SRC .. REBALANCE_SRC .. REPORT_SRC .. "\nreturn alert, rebalanceAllColors, reportError\n"
+    local f = assert(loadstring(src, "=wool_farm.lua (cut)"))
+    setfenv(f, env)
+    local alert, rebalanceAll, reportError = f()
+    return rec, alert, rebalanceAll, reportError
+end
+
+do -- B1: a removed full main chest no longer keeps "Wool storage full" raised
+    local white = { main = { "c1" }, backup = {} }
+    local w = { lists = { ["minecraft:white_wool"] = white }, chests = { c1 = { name = "c1" } }, full = { c1 = true }, errs = {} }
+    local rec, _, rebalanceAll = woolUnit(w)
+    rebalanceAll()
+    check("B1 storage: blocked colour raises 'Wool storage full'", rec.conds.storage and rec.conds.storage.sev == "crit"
+        and rec.conds.storage.detail:find("White", 1, true))
+    w.chests.c1 = nil                         -- the full chest is broken off
+    w.chests.c2 = { name = "c2" }             -- a new chest, scanned in
+    white.main[#white.main + 1] = "c2"
+    rebalanceAll()
+    check("B1 storage: one clean pass after the removal keeps it", rec.conds.storage ~= nil)
+    rebalanceAll()
+    check("B1 storage: two clean passes clear it (the missing chest is skipped)", rec.conds.storage == nil)
+    -- a chest that errors still counts as unknown: nothing clears
+    w = { lists = { ["minecraft:white_wool"] = { main = { "c1", "c3" }, backup = {} } },
+          chests = { c1 = { name = "c1" }, c3 = { name = "c3" } }, full = { c1 = true }, errs = {} }
+    rec, _, rebalanceAll = woolUnit(w)
+    rebalanceAll()
+    w.full.c1 = nil
+    w.errs.c3 = true
+    rebalanceAll(); rebalanceAll(); rebalanceAll()
+    check("B1 storage: a main chest that errors leaves it raised", rec.conds.storage ~= nil)
+    w.errs.c3 = nil
+    rebalanceAll(); rebalanceAll()
+    check("B1 storage: clears after two clean passes once the error is gone", rec.conds.storage == nil)
+end
+
+do -- B3: Ctrl+T during a button action sends nothing and stops
+    local rec, _, _, reportError = woolUnit({ lists = {}, chests = {}, full = {}, errs = {} })
+    local ok, err = pcall(reportError, "depositStatus", "Deposit", "Terminated")
+    check("B3 reportError with Terminated: raised again, nothing sent", not ok and err == "Terminated" and #rec.events == 0,
+        tostring(err) .. " events=" .. #rec.events)
+    ok = pcall(reportError, "depositStatus", "Deposit", "chest gone")
+    check("B3 reportError with another error: 'Wool deposit failed' sent, no raise", ok and #rec.events == 1
+        and rec.events[1].title == "Wool deposit failed" and rec.events[1].sev == "warn")
+end
+
 print(pass .. " passed, " .. fail .. " failed")
 if fail == 0 then print("ALL TESTS PASSED") end

@@ -2,7 +2,7 @@
 start
 sender smelter 5 loop
 wait 2
-expect "sources 1/1"
+expect "sources 2/2"
 expect "All clear"
 expectbg 1 green
 raise smelter fuel crit "Out of fuel" "Fuel chest empty, 12 items queued"
@@ -42,19 +42,19 @@ tap "Active"
 # A10: offline 35-46 s after the last message
 loop smelter off
 wait 30
-expectnot "smelter offline"
+expectnot "smelter          offline"
 wait 16
-expect "WARN smelter          smelter offline"
+expect "WARN smelter          offline"
 expect "STALE"
-expect "sources 0/1"
+expect "sources 1/2"
 tap "Sources"
 expect "offline"
 tap "Active"
 loop smelter on
 wait 2
-expectnot "smelter offline"
+expectnot "smelter          offline"
 expectnot "STALE"
-expect "sources 1/1"
+expect "sources 2/2"
 # restart the sender (new boot): old condition is kept for 90 s, then cleared
 reboot smelter
 wait 60

@@ -45,15 +45,41 @@ local function start(devices, opts)
         end,
         find = function() error("player_info must not use peripheral.find (it cannot tell several apart)") end,
     })
+    -- a recording notify stub (r.notify), or none at all (opts.noNotify)
+    local rec = { events = {}, conds = {}, raised = {}, cleared = {}, ticks = 0 }
+    function rec.setup(name) rec.source = name end
+    for _, sev in ipairs({ "info", "warn", "crit" }) do
+        rec[sev] = function(title, detail) rec.events[#rec.events + 1] = { t = c.time, sev = sev, title = title, detail = detail } end
+    end
+    function rec.raise(key, sev, title, detail)
+        if not rec.conds[key] then rec.raised[#rec.raised + 1] = { t = c.time, key = key, sev = sev, title = title, detail = detail } end
+        rec.conds[key] = { sev = sev, title = title, detail = detail }
+    end
+    function rec.clear(key)
+        if rec.conds[key] then rec.cleared[#rec.cleared + 1] = { t = c.time, key = key } end
+        rec.conds[key] = nil
+    end
+    function rec.tick() rec.ticks = rec.ticks + 1 end
+    rec.loop = function() end
+    rawset(env, "require", function(name)
+        if name == "notify" and not opts.noNotify then return rec end
+        error("module '" .. tostring(name) .. "' not found", 2)
+    end)
     local got
-    rawset(env, "parallel", { waitForAny = function()
-        local vars, i = {}, 1
-        while true do
-            local n, v = debug.getlocal(2, i)
-            if not n then break end
-            vars[n] = v; i = i + 1
+    rawset(env, "parallel", { waitForAny = function(...)
+        -- the program's locals: the first caller level that has them (the
+        -- call is wrapped in pcall, which is a level of its own)
+        for level = 2, 5 do
+            local vars, i = {}, 1
+            while true do
+                local n, v = debug.getlocal(level, i)
+                if not n then break end
+                vars[n] = v; i = i + 1
+            end
+            if vars.chatbox then got = vars break end
         end
-        got = vars
+        got = got or {}
+        got.parallelArgs = { ... }
         error("STOP", 0)
     end })
     for name, d in pairs(devices) do
@@ -68,9 +94,9 @@ local function start(devices, opts)
     local wide = {}
     for _, l in ipairs(c.out) do if #l > 51 then wide[#wide + 1] = l end end
     if err == "STOP" and got then
-        return { running = true, vars = got, text = text, wide = wide, time = c.time, wrapped = wrapped }
+        return { running = true, vars = got, text = text, wide = wide, time = c.time, wrapped = wrapped, notify = rec }
     end
-    return { stopped = ok, err = err, text = text, wide = wide, time = c.time, wrapped = wrapped }
+    return { stopped = ok, err = err, text = text, wide = wide, time = c.time, wrapped = wrapped, notify = rec }
 end
 
 local function has(r, s) return r.text:find(s, 1, true) ~= nil end
@@ -177,6 +203,48 @@ for _, l in ipairs(x.wide) do all[#all + 1] = l end
 x = start({ left = AP_NEW.chat, right = AP_NEW.det }, { cfg = 'return { playerDetector = "pd_9" }', ctrlT = 5 })
 for _, l in ipairs(x.wide) do all[#all + 1] = l end
 check("messages fit 51 columns", #all == 0, table.concat(all, " | "))
+
+-- base alerts (merged-hud-alerts.md 3.3)
+local function titled(res, title)
+    local list = {}
+    for _, e in ipairs(res.notify.events) do if e.title == title then list[#list + 1] = e end end
+    return list
+end
+r = start({ left = AP_NEW.chat, right = AP_NEW.det })
+check("alerts: notify.setup(\"players\"), notify.loop in the main parallel.waitForAny", r.notify.source == "players"
+    and r.vars.parallelArgs and #r.vars.parallelArgs == 5 and r.vars.parallelArgs[5] == r.notify.loop)
+check("running: no alert before the main loop", #titled(r, "Player Info stopped") == 0 and #r.notify.raised == 0)
+r = start({ left = AP_NEW.chat, right = AP_NEW.det }, { cfg = "return 5" })
+local st = titled(r, "Player Info stopped")
+check("broken config: one 'Player Info stopped' crit with the reason", #st == 1 and st[1].sev == "crit"
+    and st[1].detail:find("it must return a table", 1, true), st[1] and st[1].detail)
+r = start(two)
+st = titled(r, "Player Info stopped")
+check("several chat boxes: 'Player Info stopped' crit naming them", #st == 1 and st[1].detail:find("cb_a, cb_b", 1, true),
+    st[1] and st[1].detail)
+r = start({ left = AP_NEW.chat }, { ctrlT = 50 })
+local dv = r.notify.raised[1]
+check("device missing 30 s: 'Device missing' warn", dv and dv.key == "devices" and dv.sev == "warn"
+    and dv.title == "Device missing" and dv.t >= 30 and dv.t <= 35
+    and dv.detail:find("no Player Detector found", 1, true), dv and (dv.t .. " " .. dv.detail))
+check("device missing: notify.tick() every 5 s", r.notify.ticks >= 9, r.notify.ticks)
+check("device missing, Ctrl+T: stops cleanly, no event", r.stopped == true and has(r, "player_info stopped.")
+    and #r.notify.events == 0)
+r = start({ left = AP_NEW.chat }, { ctrlT = 25 })
+check("device missing under 30 s: no alert", #r.notify.raised == 0)
+r = start({ left = AP_NEW.chat, back = { types = { "player_detector" }, at = 42 } })
+check("device attached after the alert: cleared, then it runs", r.running and r.notify.raised[1]
+    and r.notify.cleared[1] and r.notify.cleared[1].key == "devices" and not r.notify.conds.devices)
+-- without notify.lua: as before
+r = start({ left = AP_NEW.chat, right = AP_NEW.det }, { noNotify = true })
+check("no notify.lua: finds its peripherals and runs", r.running and r.vars.chatbox.name == "left", r.err)
+r = start({ left = AP_NEW.chat, right = AP_NEW.det }, { cfg = "return 5", noNotify = true })
+check("no notify.lua, broken config: the same clean stop", r.stopped == true and has(r, "it must return a table"))
+r = start({ left = AP_NEW.chat }, { ctrlT = 40, noNotify = true })
+check("no notify.lua, device missing: waits, Ctrl+T stops", r.stopped == true and has(r, "player_info stopped."))
+check("join/leave are info events; the main loop is protected",
+    PROG:find('notify.info(tostring(username) .. " joined"', 1, true) and PROG:find('notify.info(tostring(username) .. " left"', 1, true)
+    and PROG:find('notify.crit("Player Info crashed"', 1, true) and PROG:find('print("player_info stopped.")\n        return', 1, true))
 
 print(pass .. " passed, " .. fail .. " failed")
 if fail == 0 then print("ALL TESTS PASSED") end

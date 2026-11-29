@@ -1,6 +1,9 @@
--- hubsim.lua: drive the real status_hub.lua with a mock monitor, modem, fs and
--- clock, plus real notify.lua senders. Commands come from the file named by
--- HUBSIM_SCRIPT, or from stdin (interactive). Type "help" for the commands.
+-- hubsim.lua: drive the real hubapp.lua + hubui.lua (the base status hub inside
+-- NavHUD) with a mock monitor, modem, fs and clock, plus real notify.lua
+-- senders. A small host loop stands in for NavHUD's main loop (same calls: start,
+-- handle, tick every second, stop; chat commands with "chat"). Commands come
+-- from the file named by HUBSIM_SCRIPT, or from stdin (interactive). Type
+-- "help" for the commands.
 -- Run through status_hub/tests/hubsim.py.
 dofile(package.path:match("^(.-)/%?%.lua") .. "/simlib.lua")
 
@@ -44,7 +47,13 @@ local function termPrint(...)
     local parts = {}
     for i = 1, select("#", ...) do parts[i] = tostring((select(i, ...))) end
     local s = table.concat(parts, " ")
-    for line in (s .. "\n"):gmatch("(.-)\n") do
+    local lines = {} -- word wrapped at the terminal width, like CC's print
+    for para in (s .. "\n"):gmatch("(.-)\n") do
+        local w = require("hublib").wrap(para, termMon.w)
+        if #w == 0 then w = { "" } end
+        for _, l in ipairs(w) do lines[#lines + 1] = l end
+    end
+    for _, line in ipairs(lines) do
         local _, y = termMon.api.getCursorPos()
         termMon.api.write(line)
         y = y + 1
@@ -58,7 +67,7 @@ print = termPrint
 printError = termPrint
 write = function(s) termMon.api.write(s) end
 fs = hubFs
-shell = { getRunningProgram = function() return "status_hub.lua" end }
+shell = { getRunningProgram = function() return "navhud.lua" end }
 redstone = { getSides = SIM.sides }
 local realOs = os
 os = setmetatable({}, { __index = realOs })
@@ -170,10 +179,63 @@ local function resumeHub(...)
     end
 end
 
+-- The host: NavHUD's calls into the hub, without the navigation. fault
+-- (save guard tests): "before" = the host crashes after loading hubapp but
+-- before starting it (failreads on: reading hub_state fails during the load).
+local fault = "none"
+local replies = {}   -- chat command answers: { kind = "say"|"list"|"toast", text }
+local function app() return package.loaded["hubapp"] end
+local lastHubTick
+local function tickAt() return lastHubTick end
+local function host()
+    local hub
+    local ok, err = pcall(function()
+        hub = require("hubapp")
+        if fault == "before" then error("injected fault before the hub load", 0) end
+    end)
+    if not ok then
+        if hub then pcall(hub.stop) end -- NavHUD's crash path
+        error(err, 0)
+    end
+    local started, why = pcall(hub.start, { dir = "", log = print })
+    if not started then print("Alerts off: " .. tostring(why)); hub = nil end
+    local lastTick = nil
+    local timer, timerDue = os.startTimer(0.25), os.epoch("utc") + 250
+    while true do
+        local ev = { os.pullEventRaw() }
+        if ev[1] == "terminate" then
+            if hub then hub.stop() end
+            print("NavHUD stopped.")
+            return
+        elseif ev[1] == "hubsim_crash" then
+            if hub then hub.stop() end
+            error("NavHUD crashed: injected", 0)
+        elseif ev[1] == "chat" then
+            local cmd, rest = ev[3]:match("^(%S+)%s*(.-)$")
+            local function say(t) replies[#replies + 1] = { kind = "say", text = t } end
+            local function list(lines, toast)
+                for _, l in ipairs(lines) do replies[#replies + 1] = { kind = "list", text = l } end
+                if toast then replies[#replies + 1] = { kind = "toast", text = toast } end
+            end
+            if hub then hub.command(cmd, rest, say, list) else say("Alerts off") end
+        elseif hub then
+            hub.handle(ev)
+        end
+        local t = os.epoch("utc")
+        -- like NavHUD's main loop: a lost timer is replaced by the next event after it was due
+        if (ev[1] == "timer" and ev[2] == timer) or t >= timerDue then
+            timer, timerDue = os.startTimer(0.25), t + 250
+        end
+        if hub and (lastTick == nil or t - lastTick >= 1000) then
+            lastTick, lastHubTick = t, t
+            hub.tick()
+        end
+    end
+end
+
 local function startHub()
-    for _, m in ipairs({ "notify", "hublib", "ButtonManager" }) do package.loaded[m] = nil end
-    local f = assert(loadfile(DIR .. "/status_hub.lua"))
-    hubCo = coroutine.create(f)
+    for _, m in ipairs({ "notify", "hublib", "hubapp", "hubui", "ButtonManager" }) do package.loaded[m] = nil end
+    hubCo = coroutine.create(host)
     hubState, hubErr, hubFilter = "running", nil, nil
     resumeHub()
 end
@@ -300,6 +362,11 @@ Commands (times in seconds; text in "double quotes"):
   info|warn|crit <name> "title" ["detail"] [nohud]
   raise <name> <key> warn|crit "title" ["detail"]   |   clear <name> <key>
   raw <lua table>                          transmit any value to the hub (junk tests)
+  chat "<!alerts ...|!ack ...>"            a trusted player's chat command; replies go to the reply log
+  fault none|before | failreads on|off | failmoves on|off | crash   (save guard tests)
+  snapfile <name> | expectsame <name> | expectchanged <name>   remember a file / compare with it
+  expectreply "<text>" | expectnoreply "<text>" | replies   chat answers since the last chat command
+  expectreplyend "<text>" <max length>     the last (non-toast) answer ends with text
   tap "<text>" [n]                         touch the n-th place where text is on the monitor
   touch <x> <y> | resize <w> <h> | monitor <w> <h> [side] | modem [side]
   detach monitor|modem                     unplug (queues peripheral_detach)
@@ -309,6 +376,7 @@ Commands (times in seconds; text in "double quotes"):
   expect "<text>" | expectnot "<text>" | expectrow <y> "<text>" | expectfg "<text>" <colour>
   expectbg <y> <colour> | expectterm "<text>" | expecthud <lines> [more] [first text]
   expectstate running|stopped|crashed | expectfile <name> | expectnofile <name> | expectnoerrors
+  (hud / expecthud read the goggle lines; expecthud "first text" is without the "#id ")
   expecthudrecent <s> | expectlogcount "<text>" <n>
   help | quit]]
 
@@ -393,6 +461,43 @@ function cmds.detach(a)
     settle()
 end
 function cmds.cfg(a) hubFsData.files["basehub.cfg"] = a[1] end
+function cmds.chat(a)
+    replies = {}
+    queueEvent("chat", "Steve", a[1], "uuid", false)
+    settle()
+end
+function cmds.replies() for _, r in ipairs(replies) do out("  [" .. r.kind .. "] " .. r.text) end end
+local function replied(text)
+    for _, r in ipairs(replies) do if r.text:find(text, 1, true) then return true end end
+    return false
+end
+function cmds.expectreply(a)
+    local all = {}
+    for _, r in ipairs(replies) do all[#all + 1] = r.text end
+    check('reply "' .. a[1] .. '"', replied(a[1]), table.concat(all, " / "))
+end
+-- the last chat reply: at most <n> characters and ending with <text>
+function cmds.expectreplyend(a)
+    local last = replies[#replies]
+    for i = #replies, 1, -1 do if replies[i].kind ~= "toast" then last = replies[i]; break end end
+    local text = last and last.text or ""
+    check('last reply ends with "' .. a[1] .. '", at most ' .. a[2] .. " characters",
+        text:sub(-#a[1]) == a[1] and #text <= tonumber(a[2]), #text .. ": " .. text)
+end
+function cmds.expectnoreply(a) check('no reply "' .. a[1] .. '"', not replied(a[1])) end
+function cmds.fault(a) fault = a[1] end
+function cmds.failreads(a) hubFsData.failReads = a[1] == "on" end
+function cmds.failmoves(a) hubFsData.failMoves = a[1] == "on" end
+function cmds.crash() queueEvent("hubsim_crash"); settle() end
+local snaps = {}
+function cmds.snapfile(a) snaps[a[1]] = hubFsData.files[a[1]] end
+function cmds.expectchanged(a)
+    check("file " .. a[1] .. " changed", hubFsData.files[a[1]] ~= nil and hubFsData.files[a[1]] ~= snaps[a[1]])
+end
+function cmds.expectsame(a)
+    check("file " .. a[1] .. " byte-identical", snaps[a[1]] ~= nil and hubFsData.files[a[1]] == snaps[a[1]],
+        tostring(hubFsData.files[a[1]] and #hubFsData.files[a[1]]))
+end
 function cmds.put(_, line) -- put <file> <text to end of line, [[ ]] allowed>
     local name, text = line:match("^%s*put%s+(%S+)%s(.*)$")
     hubFsData.files[name] = text
@@ -427,12 +532,18 @@ function cmds.term()
     for y = 1, termMon.h do out("|" .. termMon.row(y)) end
 end
 function cmds.log() for _, l in ipairs(termLog) do out("  " .. l) end end
+-- the goggle lines (what NavHUD's alerts panel shows), or nil while the hub is off
+local function view()
+    local a = app()
+    local ok, v = pcall(function() return a and a.view() end)
+    return ok and v or nil
+end
 function cmds.hud()
-    local last = hudSent[#hudSent]
-    if not last then out("(no HUD message sent)") return end
-    out(string.format("HUD on channel %d at %s (%d sent):", last.ch, require("hublib").clock(last.t, tz, true), #hudSent))
-    for _, l in ipairs(last.msg.lines) do out("  [" .. l.sev .. "] " .. l.text) end
-    if last.msg.more > 0 then out("  +" .. last.msg.more .. " more") end
+    local v = view()
+    if not v then out("(hub not running)") return end
+    out("Goggle lines:")
+    for _, l in ipairs(v.lines) do out("  [" .. l.sev .. "] " .. l.text) end
+    if v.more > 0 then out("  +" .. v.more .. " more") end
 end
 -- expectations
 local function onScreen(text) return monitor and monitor.find(text) ~= nil end
@@ -452,22 +563,27 @@ function cmds.expectbg(a)
     check("row " .. a[1] .. " background " .. a[2], got == NAMES[a[2]], CODE[got])
 end
 function cmds.expectterm(a)
-    local found = false
-    for y = 1, termMon.h do if termMon.row(y):find(a[1], 1, true) then found = true end end
-    check('terminal shows "' .. a[1] .. '"', found)
+    local rows = {} -- rows joined, so a word-wrapped line still matches
+    for y = 1, termMon.h do rows[y] = termMon.row(y):match("^(.-)%s*$") end
+    check('terminal shows "' .. a[1] .. '"', table.concat(rows, " "):find(a[1], 1, true) ~= nil)
 end
 function cmds.expecthud(a)
-    local last = hudSent[#hudSent]
+    local v = view()
     local n, more = tonumber(a[1]), tonumber(a[2] or "0")
-    local ok = last and #last.msg.lines == n and last.msg.more == more and last.msg.key ~= nil and last.ch == hubChannel() + 1
-    if ok and a[3] then ok = last.msg.lines[1] and last.msg.lines[1].text == a[3] end
-    check("HUD message: " .. n .. " lines, +" .. more .. (a[3] and (', first "' .. a[3] .. '"') or ""), ok,
-        last and (#last.msg.lines .. " lines, more " .. last.msg.more .. ", first " .. tostring(last.msg.lines[1] and last.msg.lines[1].text)))
+    local ok = v and #v.lines == n and v.more == more
+    for _, l in ipairs(v and v.lines or {}) do
+        if l.text:sub(1, #("#" .. tostring(l.id) .. " ")) ~= "#" .. tostring(l.id) .. " " or #l.text > 40 then ok = false end
+    end
+    local first = v and v.lines[1] and v.lines[1].text:gsub("^#%d+ ", "")
+    if ok and a[3] then ok = first == a[3] end
+    check("goggle lines: " .. n .. " lines, +" .. more .. (a[3] and (', first "' .. a[3] .. '"') or ""), ok,
+        v and (#v.lines .. " lines, more " .. v.more .. ", first " .. tostring(first)))
 end
+-- the hub ticked in the last <s> seconds (it recovers after a lost timer)
 function cmds.expecthudrecent(a)
-    local last = hudSent[#hudSent]
-    check("a HUD message was sent in the last " .. a[1] .. " s", last and SIM.now - last.t <= tonumber(a[1]) * 1000,
-        last and ((SIM.now - last.t) / 1000 .. " s ago"))
+    local t = tickAt()
+    check("the hub ticked in the last " .. a[1] .. " s", t and SIM.now - t <= tonumber(a[1]) * 1000,
+        t and ((SIM.now - t) / 1000 .. " s ago"))
 end
 function cmds.expectlogcount(a) -- counts lines on the terminal screen now
     local n = 0

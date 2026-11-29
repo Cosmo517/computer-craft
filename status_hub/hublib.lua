@@ -1,7 +1,8 @@
--- version: 1
+-- version: 2
 -- hublib.lua: pure logic of the base status hub (no peripherals, no clock:
 -- every function that needs the time takes `now`, in epoch milliseconds).
--- Rules: as described in status_hub/README.md ("Using the monitor").
+-- Rules: as described in status_hub/README.md ("Using the monitor"). Runs inside
+-- NavHUD (hubapp.lua); the record ids are the #numbers of !alerts and !ack.
 local M = {}
 
 -- Tunables -------------------------------------------------------------------
@@ -17,7 +18,8 @@ M.T = {
     SRC_LEN = 16, KEY_LEN = 32, TITLE_LEN = 40, DETAIL_LEN = 200,
     MAX_EVENTS_IN  = 16,      -- events looked at per snapshot (senders send 8)
     MAX_AGE_S      = 600,
-    HUD_LINES = 3, HUD_CHARS = 36,
+    HUD_LINES = 3, HUD_CHARS = 40, -- goggle panel lines, characters per line ("#id " included)
+    ID_GAP         = 100,     -- added to nextId on load: covers records made after the last save
 }
 -------------------------------------------------------------------------------
 local T = M.T
@@ -293,7 +295,7 @@ function M.tick(h, now)
     for skey, s in pairs(h.state.sources) do
         local heardAt = h.heardAt[skey] or h.bootAt
         if s.monitored and not s.open[OFFLINE] and now - heardAt >= T.OFFLINE_MS then
-            openCond(h, s, skey, OFFLINE, { sev = "warn", title = s.src .. " offline",
+            openCond(h, s, skey, OFFLINE, { sev = "warn", title = "offline", -- the source is shown in front of it
                 detail = "No message for " .. math.floor(T.OFFLINE_MS / 1000) .. " s" }, s.boot, now)
             changed = true
         end
@@ -406,7 +408,8 @@ function M.summary(h, now)
     return { crit = crit, warn = warn, known = known, monitored = monitored, online = online, color = color, text = text, full = h.full }
 end
 
--- Goggle lines: the unacknowledged warnings and critical alerts sent to NavHUD.
+-- Goggle lines: the unacknowledged warnings and critical alerts NavHUD shows,
+-- each { id, sev, text = "#id src: title" }.
 function M.hudLines(h, now)
     local cand = {}
     for _, r in ipairs(h.state.records) do
@@ -421,7 +424,8 @@ function M.hudLines(h, now)
     end)
     local lines = {}
     for i = 1, math.min(T.HUD_LINES, #cand) do
-        lines[i] = { sev = cand[i].sev, text = (cand[i].src .. ": " .. cand[i].title):sub(1, T.HUD_CHARS) }
+        local r = cand[i]
+        lines[i] = { id = r.id, sev = r.sev, text = ("#" .. r.id .. " " .. r.src .. ": " .. r.title):sub(1, T.HUD_CHARS) }
     end
     return { lines = lines, more = math.max(0, #cand - T.HUD_LINES) }
 end
@@ -572,6 +576,8 @@ function M.forgive(h, now)
 end
 
 -- Returns a hub, or nil and a reason if the table is not a valid saved state.
+-- nextId gets ID_GAP added, so a number shown before an unsaved crash is never
+-- given to another alert.
 function M.import(t, now)
     if type(t) ~= "table" or t.v ~= 1 or not isInt(t.nextId) or type(t.records) ~= "table"
         or type(t.sources) ~= "table" then
@@ -585,6 +591,7 @@ function M.import(t, now)
         st.records[#st.records + 1] = copy(r)
         ids[r.id] = true
     end
+    st.nextId = st.nextId + T.ID_GAP
     for skey, s in pairs(t.sources) do
         if type(skey) ~= "string" or type(s) ~= "table" or type(s.src) ~= "string" or not isInt(s.cid)
             or not isNum(s.boot) or type(s.open) ~= "table" then

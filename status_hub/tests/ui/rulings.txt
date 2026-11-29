@@ -10,11 +10,11 @@ wait 1
 expect "Step 1 failed"
 expect "Step 2 failed"
 expect "Step 3 failed"
-# A21 / D3: a one-shot (hubsend-only) source is not counted
+# A21 / D3: a one-shot (hubsend-only) source is not counted (1/1 is NavHUD itself)
 sender hubsend 9
 warn hubsend "Test" "Hello"
 wait 1
-expect "sources 0/0"
+expect "sources 1/1"
 
 # A21 / D1: 32 info then one crit from one source within a minute: the crit is Active
 sender flood 11
@@ -85,7 +85,7 @@ tap "Active"
 expect "Wool storage full"
 expectnot "Wool storage full                                       ACK"
 expectfg "CRIT wool" red
-expecthud 3 3 "wool: Wool storage full"
+expecthud 3 4 "wool: Wool storage full"
 
 # D7a: Ack All only in Active; elsewhere grey and does nothing
 tap "History"

@@ -10,6 +10,8 @@ function fs.combine(a, b)
   return s
 end
 function fs.getDir(p) return (p:match("^(.*)/[^/]*$") or "") end
+function fs.getName(p) return (p:match("([^/]*)$")) end
+function fs.isDir(p) return p == "" end
 function fs.exists(p) local f = io.open(real(p), "rb"); if f then f:close() return true end return false end
 function fs.delete(p) os.remove(real(p)) end
 function fs.move(a, b)
@@ -32,6 +34,12 @@ function fs.open(p, mode)
   }
 end
 shell = { getRunningProgram = function() return "navhud.lua" end }
+textutils.serialise, textutils.unserialise = textutils.serialize, textutils.unserialize
+colors = { white = 1, orange = 2, magenta = 4, lightBlue = 8, yellow = 16, lime = 32, pink = 64, gray = 128,
+  lightGray = 256, cyan = 512, purple = 1024, blue = 2048, brown = 4096, green = 8192, red = 16384, black = 32768 }
+colours = colors
+redstone = { getSides = function() return { "bottom", "top", "back", "front", "right", "left" } end }
+function os.getComputerID() return 7 end
 printError = print
 
 ---------------------------------------------------------------------------

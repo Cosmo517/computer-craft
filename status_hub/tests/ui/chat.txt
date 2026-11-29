@@ -1,0 +1,91 @@
+# Chat commands (!alerts, !ack) with the monitor: a chat ack greys or removes
+# the monitor row and is saved at once; numbers stay; restart does not reuse them.
+start
+sender smelter 5 loop
+wait 2
+raise smelter fuel crit "Out of fuel" "12 items queued"
+wait 2
+warn smelter "Jam cleared" "iron"
+wait 2
+expecthud 2 0 "smelter: Out of fuel"
+chat "!alerts"
+expectreply "2 active, 2 unacked"
+expectreply "CRIT smelter: Out of fuel ("
+expectreply "Alerts: 2 active, 2 unacked (chat)"
+chat "!alerts 1"
+expectreply "#1 CRIT smelter (computer 5): Out of fuel - 12 items queued."
+expectreply "#1 sent in chat"
+
+# A1: a 200-character detail is cut, the age, count, kind and state are kept
+raise smelter long warn "A long title that fills forty characters" "DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD"
+wait 2
+chat "!alerts 3"
+expectreply "#3 WARN smelter (computer 5): A long title that fills forty characters - DDDD"
+expectreplyend "s ago, condition, active." 240
+expectreply "D..."
+clear smelter long
+wait 12
+
+# ack the condition by chat: the monitor row turns grey (ACK), it stays Active
+snapfile hub_state
+chat "!ack 1"
+expectreply "Acked #1 CRIT smelter: Out of fuel. Listed until fixed."
+expectrow 6 "ACK"
+expectfg "CRIT smelter" gray
+expecthud 1 0 "smelter: Jam cleared"
+# saved at once, not 5 s later
+expectchanged hub_state
+chat "!ack 1"
+expectreply "#1 is already acked."
+# ack the event: its row leaves Active
+chat "!ack #2"
+expectreply "Acked #2 WARN smelter: Jam cleared."
+expectnot "Jam cleared"
+expecthud 0 0
+chat "!ack 2"
+expectreply "#2 is no longer active."
+chat "!ack all"
+expectreply "Nothing to acknowledge."
+
+# !ack all leaves an alert younger than 5 s
+warn smelter "Fresh one"
+wait 1
+chat "!ack all"
+expectreply "1 new alert left: !alerts"
+expect "Fresh one"
+wait 5
+chat "!ack all"
+expectreply "Acked 1 alert."
+expectnot "Fresh one"
+
+# sources and forget, also on the monitor
+chat "!alerts sources"
+expectreply "2 sources"
+expectreply "smelter #5 online, heard"
+expectreply "navhud #0 online"
+sender smelter 8 loop
+wait 2
+chat "!alerts forget smelter"
+expectreply "Which one? smelter#5, smelter#8"
+tap "Sources"
+expect "smelter          #8"
+chat "!alerts forget smelter#8"
+expectreply "Forgot smelter#8."
+loop smelter off
+wait 1
+expectnot "smelter          #8"
+tap "Active"
+chat "!alerts help"
+expectreply "!ack all - acknowledge every active alert (trusted)"
+
+# restart: records and acks kept, numbers continue after a gap of 100
+restart
+chat "!alerts 1"
+expectreply "#1 CRIT smelter (computer 5): Out of fuel"
+expectreply "acked"
+crit smelter "After restart"
+wait 1
+chat "!alerts"
+# ids 1-4 were used (#3 is the long one) and saved (nextId 5): the next is 5 + 100
+expectreply "#105 CRIT smelter: After restart"
+expectnoerrors

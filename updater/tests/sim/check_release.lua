@@ -32,7 +32,7 @@ local FIELDS = {
     updater = { path = "string", version = "number", size = "number" },
     files = { path = "string", version = "number", size = "number" },
     configs = { path = "string", size = "number", fill = "boolean" },
-    programs = { files = "table", configs = "table" },
+    programs = { files = "table", configs = "table", basehub = "boolean" },
 }
 local function fields(where, e, allowed)
     if type(e) ~= "table" then return end

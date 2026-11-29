@@ -952,6 +952,376 @@ do -- harness: stale and empty faults
 end
 
 ------------------------------------------------------------------
+-- 14. basehub.cfg setup (merged-hud-alerts.md section 4)
+------------------------------------------------------------------
+local K = Sim.keys
+-- notify.lua reads basehub.cfg on the computers. These tests must depend only
+-- on the updater (the release script runs them on trees where notify.lua may
+-- have moved), so without it the same rules are checked by a frozen copy.
+local NOTIFY_SRC
+do
+    local f = io.open(ROOT .. "/libs/notify.lua", "rb")
+    if f then NOTIFY_SRC = f:read("*a"); f:close() end
+end
+local function frozenConfig(text)
+    local out = { channel = 4210, key = "", found = text ~= nil }
+    if not text then return out end
+    local fn = loadstring("return " .. text)
+    local t
+    if fn then setfenv(fn, {}); local ok, v = pcall(fn); if ok then t = v end end
+    if type(t) ~= "table" then out.problem = "not a table" return out end
+    local c = t.channel
+    if c ~= nil then
+        if type(c) == "number" and c == math.floor(c) and c >= 0 and c <= 65534 then out.channel = c
+        else out.problem = "channel" end
+    end
+    if t.key ~= nil then if type(t.key) == "string" then out.key = t.key else out.problem = "key" end end
+    for k in pairs(t) do if k ~= "channel" and k ~= "key" then out.problem = "unknown " .. tostring(k) end end
+    return out
+end
+
+-- the fixture with basehub = true on these programs (publish() drops it again)
+local function flagged(progs)
+    local gh = newGithub()
+    for _, b in ipairs({ "release", "main" }) do
+        for _, p in ipairs(progs) do
+            gh[b]["manifest.lua"] = gh[b]["manifest.lua"]:gsub("(\n%s*" .. p .. "%s*=%s*{ )", "%1basehub = true, ")
+        end
+    end
+    return gh
+end
+local FLAGGED = { "wool_farm", "super_smelter", "navhud" } -- player_info and status_hub stay unflagged
+
+-- what notify.config() makes of the computer's basehub.cfg (dir nil: notify
+-- finds the folder itself, from shell.getRunningProgram and fs.getDir)
+local function notifyConfig(c, ownDir)
+    if not NOTIFY_SRC then return frozenConfig(c.files["basehub.cfg"]) end
+    c.dead = false
+    local env = c:makeEnv()
+    local f = assert(loadstring(NOTIFY_SRC, "@notify.lua"))
+    setfenv(f, env)
+    local cfg
+    if ownDir then cfg = f().config() else cfg = f().config("") end
+    c.dead = true
+    return cfg
+end
+
+do -- B5: fs.getDir as CC, so the real notify.lua finds basehub.cfg by itself
+    local c = Sim.new()
+    local env = c:makeEnv()
+    check("ccsim fs.getDir: parent, top level, empty", env.fs.getDir("a/b/c.lua") == "a/b" and env.fs.getDir("x.lua") == ""
+        and env.fs.getDir("") == ".." and env.fs.getDir("/a/b") == "a")
+    if NOTIFY_SRC then
+        c:put("basehub.cfg", '{ channel = 777, key = "k" }')
+        c.running = "startup.lua"
+        local cfg = notifyConfig(c, true)
+        check("B5 the real notify.config() (no folder given) reads the test basehub.cfg", cfg.found and cfg.channel == 777
+            and cfg.key == "k" and cfg.problem == nil, tostring(cfg.problem))
+    end
+end
+
+-- the lines from the gate (or the whole boot, for "startup basehub") on
+local function setupLines(c)
+    local out, r, on = c:bootOutput(), {}, false
+    for _, l in ipairs(out) do
+        if l == "Base alerts are not set up" or c.bootArg == "basehub" then on = true end
+        if on then r[#r + 1] = l end
+    end
+    return r
+end
+local SETUP = {} -- every setup screen, for the 39-column check
+local function gateShown(c) return bootHas(c, "Base alerts are not set up") end
+local function runTime(c) return c.runs[1] and c.runs[1].time end
+
+do -- the gate times out after 20 s, runs the program, asks again next boot
+    local gh = flagged(FLAGGED)
+    local c = newComputer(gh)
+    c.inputs = { "wool_farm" }
+    local t0 = c.time
+    local r = c:boot()
+    check("gate: first install shows the gate", r == "ok" and gateShown(c) and bootHas(c, "Enter: set up now    N: never ask here")
+        and bootHas(c, "Skipping in 20 s."), table.concat(c:bootOutput(), " | "))
+    check("gate: timeout runs the program after 20 s", #c.runs == 1 and runTime(c) - t0 >= 20 and runTime(c) - t0 < 25,
+        runTime(c) and runTime(c) - t0)
+    check("gate: timeout writes nothing", c.files["basehub.cfg"] == nil and c.files[".update/nobasehub"] == nil
+        and c.files[".update/basehub.tmp"] == nil)
+    SETUP[#SETUP + 1] = setupLines(c)
+    c:boot()
+    check("gate: asked again at the next boot (up to date)", gateShown(c) and bootHas(c, "Up to date.") and #c.runs == 1)
+    -- other keys are ignored, the 20 s keep running
+    c:onText("Skipping in", 1, { "key", K.space }, { "char", "x" }, { "key", K.y }, { "char", "y" })
+    t0 = c.time
+    c:boot()
+    check("gate: other keys ignored", #c.runs == 1 and runTime(c) - t0 >= 20 and c.files["basehub.cfg"] == nil)
+end
+
+do -- Enter: questions, file written, notify reads it
+    for _, key in ipairs({ { "Enter", K.enter }, { "numpad Enter", K.numPadEnter } }) do
+        local gh = flagged(FLAGGED)
+        local c = newComputer(gh)
+        c.inputs = { "super_smelter", "4321", "  base7  ", "" }
+        c:onText("Skipping in", 1, { "key", key[2] })
+        local t0 = c.time
+        local r = c:boot()
+        local cfg = notifyConfig(c)
+        check("gate " .. key[1] .. ": asks, saves, notify.config reads it", r == "ok" and cfg.found and cfg.problem == nil
+            and cfg.channel == 4321 and cfg.key == "base7", tostring(cfg.problem) .. " " .. tostring(cfg.channel) .. " " .. tostring(cfg.key))
+        check("gate " .. key[1] .. ": file is textutils.serialise of channel and key",
+            c:get("basehub.cfg") == '{\n  channel = 4321,\n  key = "base7",\n}', c:get("basehub.cfg"))
+        check("gate " .. key[1] .. ": says saved, then the program runs", bootHas(c, "Saved basehub.cfg.")
+            and bootHas(c, 'channel 4321, key "base7"') and #c.runs == 1 and runTime(c) - t0 < 20)
+        check("gate " .. key[1] .. ": no temporary file left", c.files[".update/basehub.tmp"] == nil)
+        SETUP[#SETUP + 1] = setupLines(c)
+        local before = c:get("basehub.cfg")
+        c:boot()
+        check("gate " .. key[1] .. ": an existing file: no gate, byte-identical", not gateShown(c)
+            and c:get("basehub.cfg") == before and #c.runs == 1)
+    end
+end
+
+do -- bad channel or long key asked again; n at Save asks both again; empty key warns
+    local gh = flagged(FLAGGED)
+    local c = Sim.new({ github = gh.serve }) -- not in ALL: the long typed key is wider than 51 columns
+    c:put("startup.lua", gh.release["updater/startup.lua"])
+    c.inputs = { "navhud", "abc", "70000", "-5", "4.5", "4211", string.rep("k", 33), "tab\tkey", "ok", "n",
+                 "", "", "Y" }
+    c:onText("Skipping in", 1, { "key", K.enter })
+    c:boot()
+    local out = table.concat(c:bootOutput(), "\n")
+    local _, nNum = out:gsub("Type a whole number from 0 to 65534%.", "")
+    local _, nKey = out:gsub("At most 32 letters, digits or signs%.", "")
+    check("setup: bad channels asked again", nNum == 4, nNum)
+    check("setup: a 33-character or non-printable key asked again", nKey == 2, nKey)
+    check("setup: n at Save asks both again", bootHas(c, 'channel 4211, key "ok"') and select(2, out:gsub("Channel %[4210%]: ", "")) == 6)
+    check("setup: empty key warns on two lines", bootHas(c, "No key: anyone on this channel can\nsend alerts."))
+    local cfg = notifyConfig(c)
+    check("setup: the second answers are saved", cfg.channel == 4210 and cfg.key == "" and cfg.problem == nil and #c.runs == 1,
+        c:get("basehub.cfg"))
+    -- a 32-character key is fine, and the confirm line is split to fit a turtle
+    c = Sim.new({ github = gh.serve }) -- not in ALL either
+    c:put("startup.lua", gh.release["updater/startup.lua"])
+    c.inputs = { "navhud", "65534", string.rep("k", 32), "" }
+    c:onText("Skipping in", 1, { "key", K.enter })
+    c:boot()
+    check("setup: 32-character key and channel 65534 accepted", notifyConfig(c).key == string.rep("k", 32)
+        and notifyConfig(c).channel == 65534 and bootHas(c, "channel 65534,\nkey \"" .. string.rep("k", 32) .. "\""))
+end
+
+do -- N: never ask here
+    for _, ch in ipairs({ "n", "N" }) do
+        local gh = flagged(FLAGGED)
+        local c = newComputer(gh)
+        c.inputs = { "wool_farm" }
+        c:onText("Skipping in", 1, { "key", K.n }, { "char", ch })
+        local t0 = c.time
+        c:boot()
+        check("gate " .. ch .. ": never ask here, program runs at once", c.files[".update/nobasehub"] ~= nil
+            and c.files["basehub.cfg"] == nil and #c.runs == 1 and runTime(c) - t0 < 20 and bootHas(c, "startup basehub"))
+        c:boot()
+        check("gate " .. ch .. ": not asked at the next boot", not gateShown(c) and #c.runs == 1)
+    end
+end
+
+do -- input queued before the gate is discarded
+    local gh = flagged(FLAGGED)
+    local c = installed(gh, "wool_farm")
+    c:onText("Up to date.", 0, { "char", "n" })
+    c:boot()
+    check("gate: an n queued before the gate is ignored", gateShown(c) and c.files[".update/nobasehub"] == nil, names(c))
+    -- an n that dismissed a notice (pause() ends on its key, leaves its char)
+    c = newComputer(gh)
+    c:put("wool_farm.lua", "-- my own farm\nreturn 1\n")
+    c.inputs = { "wool_farm" }
+    c:onText("Press a key", 0, { "key", K.n }, { "char", "n" })
+    local r = c:boot()
+    check("gate: the n that dismissed a notice does not mean never", r == "ok" and bootHas(c, "NEW wool.cfg")
+        and gateShown(c) and c.files[".update/nobasehub"] == nil and #c.runs == 1, table.concat(c:bootOutput(), " | "))
+end
+
+do -- never asked: unflagged programs, offline boots, failed updates, existing files
+    local gh = flagged(FLAGGED)
+    local c = installed(gh, "player_info")
+    check("no gate: unflagged program", not gateShown(c) and #c.runs == 1)
+    c = installed(gh, "status_hub")
+    check("no gate: unflagged status_hub", not gateShown(c))
+    c = installed(gh, "wool_farm")
+    c.faults["*"] = "offline"
+    c:boot()
+    check("no gate: offline boot", not gateShown(c) and #c.runs == 1)
+    c.faults = { ["manifest.lua"] = "garbage" }
+    c:boot()
+    check("no gate: bad manifest", not gateShown(c) and #c.runs == 1)
+    -- a failed file download (the manifest arrived, but the update failed)
+    local g2 = flagged(FLAGGED)
+    c = installed(g2, "super_smelter")
+    g2.release["super_smelter/super_smelter.lua"] = "-- version: 2\nreturn 2\n"
+    g2.release["manifest.lua"] = g2.release["manifest.lua"]:gsub('("super_smelter/super_smelter.lua", version = )1(, size = )%d+', "%12%2" .. #"-- version: 2\nreturn 2\n")
+    c.faults["super_smelter.lua"] = "truncate"
+    c:boot()
+    check("no gate: failed update", bootHas(c, "Update failed") and not gateShown(c) and #c.runs == 1,
+        table.concat(c:bootOutput(), " | "))
+    -- existing files of any kind, byte-identical after updates
+    for _, content in ipairs({ '{ channel = 5, key = "x" }', "{}", "\0\255 junk" }) do
+        local g3 = flagged(FLAGGED)
+        c = installed(g3, "navhud")
+        c:put("basehub.cfg", content)
+        c:boot()
+        local okBoot = not gateShown(c) and c:get("basehub.cfg") == content
+        g3.release["navhud/src/navlib.lua"] = "-- version: 2\nreturn {}\n"
+        g3.release["manifest.lua"] = g3.release["manifest.lua"]:gsub('("navhud/src/navlib.lua", version = )1(, size = )%d+', "%12%2" .. #"-- version: 2\nreturn {}\n")
+        c:boot()
+        check("existing basehub.cfg " .. ("%q"):format(content:sub(1, 8)) .. ": never asked, byte-identical through an update",
+            okBoot and not gateShown(c) and c:get("basehub.cfg") == content and c:get("navlib.lua") == "-- version: 2\nreturn {}\n")
+        local broken = content:sub(1, 1) ~= "{"
+        check("existing basehub.cfg " .. ("%q"):format(content:sub(1, 8)) .. ": broken warning only when not a table",
+            bootHas(c, "basehub.cfg is broken: edit it, or\nrun: startup basehub") == broken)
+    end
+    c = installed(flagged(FLAGGED), "navhud")
+    c.dirs["basehub.cfg"] = true
+    c:boot()
+    check("a folder named basehub.cfg: never asked, no warning", not gateShown(c) and not bootHas(c, "broken") and #c.runs == 1)
+    -- the old updater's main path: a computer installed before the flag, now flagged
+    local g4 = newGithub()
+    c = installed(g4, "super_smelter")
+    check("unflagged manifest: no gate", not gateShown(c))
+    c.github = flagged(FLAGGED).serve
+    c:boot()
+    check("installed computer, manifest now flagged: gate at the next boot", gateShown(c) and #c.runs == 1)
+end
+
+do -- broken file: warning and a 5 s pause, file untouched
+    local c = installed(flagged(FLAGGED), "wool_farm")
+    c:put("basehub.cfg", "{ channel = 4210, key = ")
+    local t0 = c.time
+    c:boot()
+    check("broken basehub.cfg: says so, pauses 5 s, file unchanged", bootHas(c, "basehub.cfg is broken")
+        and runTime(c) - t0 >= 5 and c:get("basehub.cfg") == "{ channel = 4210, key = " and not gateShown(c))
+end
+
+do -- power cut at every disk change of a setup: never half a file
+    local gh = flagged(FLAGGED)
+    local base = installed(gh, "wool_farm")
+    local start = base:snapshot()
+    local function prep(n)
+        local c = Sim.new({ github = gh.serve })
+        for p, v in pairs(start) do if p:sub(-1) == "/" then c.dirs[p:sub(1, -2)] = true else c:put(p, v) end end
+        c.inputs = { "77", "k", "" }
+        c:onText("Skipping in", 1, { "key", K.enter })
+        c.crashAfter = n
+        return c
+    end
+    local ref = prep(nil)
+    ref:boot()
+    local want = ref:get("basehub.cfg")
+    local bad, total = {}, ref.mutations
+    for n = 1, total do
+        local c = prep(n)
+        c:boot()
+        local got = c.files["basehub.cfg"]
+        if got ~= nil and got ~= want then bad[#bad + 1] = n .. ":half" end
+        c.inputs = {}
+        local r = c:boot() -- the gate again if it was lost: times out
+        if r ~= "ok" or #c.runs ~= 1 then bad[#bad + 1] = n .. ":boot " .. tostring(r) end
+        if c.files["basehub.cfg"] ~= nil and c.files["basehub.cfg"] ~= want then bad[#bad + 1] = n .. ":after" end
+    end
+    check("setup: power cut at each of " .. total .. " disk changes leaves no half basehub.cfg",
+        want ~= nil and #bad == 0 and total > 2, table.concat(bad, " "))
+    -- a full disk: says so, the program still starts
+    local c = prep(nil)
+    c.capacity = c:used() -- exactly full
+    c:boot()
+    check("setup: disk full: says so, nothing left, program starts", bootHas(c, "Could not save basehub.cfg")
+        and c.files["basehub.cfg"] == nil and c.files[".update/basehub.tmp"] == nil and #c.runs == 1,
+        table.concat(c:bootOutput(), " | "))
+end
+
+do -- startup basehub
+    local gh = flagged(FLAGGED)
+    local c = installed(gh, "wool_farm")
+    local orig = '{ channel = 5000, key = "abc" }'
+    c:put("basehub.cfg", orig)
+    c:put(".update/nobasehub", "")
+    c.inputs = { "", "", "y" }
+    c.bootArg = "basehub"
+    local r = c:boot("basehub")
+    local cfg = notifyConfig(c)
+    check("redo: Enter keeps the values, the file byte-identical", r == "ok" and c:get("basehub.cfg") == orig
+        and cfg.channel == 5000 and cfg.key == "abc" and bootHas(c, "No change: basehub.cfg kept as it is."), c:get("basehub.cfg"))
+    check("redo: shows the current values", bootHas(c, 'channel 5000, key "abc"') and bootHas(c, "Channel [5000]: ")
+        and bootHas(c, "Key (Enter keeps it, - for none): "))
+    check("redo: nothing changed, so no .old", c.files["basehub.cfg.old"] == nil)
+    check("redo: removes .update/nobasehub", c.files[".update/nobasehub"] == nil)
+    check("redo: downloads nothing, runs nothing", #c.requests == 0 and #c.runs == 0)
+    SETUP[#SETUP + 1] = setupLines(c)
+    -- "-" empties the key; a new channel
+    local prev = c:get("basehub.cfg")
+    c.inputs = { "6000", "-", "" }
+    c:boot("basehub")
+    cfg = notifyConfig(c)
+    check("redo: a lone - empties the key, old file kept as .old, says reboot", cfg.channel == 6000 and cfg.key == ""
+        and c:get("basehub.cfg.old") == prev and bootHas(c, "Reboot to use it."))
+    -- B2: a hand-written key the questions would refuse (50 characters) is kept by Enter
+    local long = '{ channel = 4210, key = "' .. string.rep("x", 50) .. '" }\n'
+    c:put("basehub.cfg", long)
+    c.inputs = { "", "", "" }
+    local c2 = Sim.new({ github = gh.serve }) -- the long key printed is wider than 51 columns: not in ALL
+    for p, v in pairs(c.files) do c2:put(p, v) end
+    c2.inputs = { "", "", "" }
+    c2.bootArg = "basehub"
+    c2:boot("basehub")
+    check("B2 redo: Enter keeps a 50-character hand-written key, file byte-identical", c2:get("basehub.cfg") == long
+        and not table.concat(c2:bootOutput(), "\n"):find("At most 32", 1, true), table.concat(c2:bootOutput(), " | "))
+    c:put("basehub.cfg", prev) -- back to a normal file for the next steps
+    SETUP[#SETUP + 1] = setupLines(c)
+    -- n at Save, then Ctrl+T: nothing changes
+    local before = filesOnly(c)
+    c.inputs = { "7000", "zzz", "n" }
+    c.terminateAt = 50
+    r = c:boot("basehub")
+    c.terminateAt = nil
+    check("redo: n then Ctrl+T changes nothing", r == "terminated" and sameFiles(before, filesOnly(c)))
+    -- with no file yet
+    c = installed(gh, "player_info")
+    c.inputs = { "", "key9", "" }
+    c:boot("basehub")
+    cfg = notifyConfig(c)
+    check("redo without a file: creates it, no .old", cfg.channel == 4210 and cfg.key == "key9"
+        and c.files["basehub.cfg.old"] == nil and bootHas(c, "No basehub.cfg yet."))
+    check("B2 redo without a file: the first-setup key prompt (nothing to keep)", bootHas(c, "Key (any word, Enter for none): ")
+        and not bootHas(c, "keeps"))
+    SETUP[#SETUP + 1] = setupLines(c)
+    -- a broken file: defaults offered, then replaced
+    c:put("basehub.cfg", "garbage")
+    c.inputs = { "", "", "" }
+    c:boot("basehub")
+    check("redo with a broken file: defaults, old copy kept", notifyConfig(c).problem == nil
+        and c:get("basehub.cfg.old") == "garbage")
+    -- offline does not matter, an unfinished-update journal is left alone
+    c.faults["*"] = "offline"
+    c.inputs = { "4300", "", "" }
+    c:boot("basehub")
+    check("redo works offline", bootHas(c, "Saved basehub.cfg.") and #c.requests == 0)
+    c.bootArg = nil
+end
+
+do -- every setup line fits a turtle
+    local wide = {}
+    for _, lines in ipairs(SETUP) do
+        -- a prompt counts without what was typed after it
+        for _, l in ipairs(lines) do if #(l:match("^[^:]*: ") or l) > 39 then wide[#wide + 1] = l end end
+    end
+    check("setup: every line fits 39 columns (" .. #SETUP .. " screens)", #wide == 0 and #SETUP >= 5, table.concat(wide, " | "))
+end
+
+do -- the manifest flag must be a boolean
+    local gh = newGithub()
+    local c = installed(gh, "wool_farm")
+    c.faults["manifest.lua"] = { kind = "body", body = gh.release["manifest.lua"]:gsub("(\n%s*wool_farm%s*=%s*{ )", '%1basehub = "yes", ') }
+    c:boot()
+    check("manifest: basehub that is not true/false is refused", bootHas(c, "bad manifest: bad program wool_farm"))
+end
+
+------------------------------------------------------------------
 -- 12. messages fit a 51x19 terminal
 ------------------------------------------------------------------
 do

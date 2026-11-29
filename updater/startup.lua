@@ -1,10 +1,12 @@
--- version: 1
+-- version: 2
 -- startup.lua: the updater. At every boot it brings this computer's program
 -- up to date from GitHub, then runs it (restarting it 5 s after a crash).
 -- Install on a computer (one line):
 --   wget https://raw.githubusercontent.com/Cosmo517/computer-craft/release/updater/startup.lua startup.lua
 -- update.cfg holds the program and branch: delete it to choose again. To
 -- choose on another branch: delete update.cfg, then run "startup main".
+-- Programs that send base alerts offer to create basehub.cfg; to set it up
+-- again: "startup basehub".
 -- One backup of every replaced file is kept in .update/old/, and the files
 -- that were here before the updater in .update/orig/ (see README.md).
 
@@ -24,6 +26,11 @@ local RETRY_SECONDS = 30        -- while the program is not installed yet
 local RESTART_SECONDS = 5       -- after the program stops with an error
 local FAIL_PAUSE = 5            -- seconds to read why an update failed
 local NOTICE_PAUSE = 20         -- seconds to read a notice (new config, kept originals)
+local BASEHUB = "basehub.cfg"   -- base alert settings (read by notify.lua); never downloaded
+local NOBASEHUB = WORK .. "/nobasehub" -- "N: never ask here" at the setup gate
+local BASEHUB_TMP = WORK .. "/basehub.tmp"
+local GATE_SECONDS = 20         -- the setup gate runs the program after this
+local DEFAULT_CHANNEL = 4210    -- as notify.lua
 
 local args = { ... }
 
@@ -144,7 +151,8 @@ local function checkManifest(m)
     if next(m.programs) == nil then return "no programs" end
     for prog, p in pairs(m.programs) do
         if type(prog) ~= "string" or not prog:match("^[%w_]+$") or type(p) ~= "table"
-                or type(p.files) ~= "table" or (p.configs ~= nil and type(p.configs) ~= "table") then
+                or type(p.files) ~= "table" or (p.configs ~= nil and type(p.configs) ~= "table")
+                or (p.basehub ~= nil and type(p.basehub) ~= "boolean") then
             return "bad program " .. tostring(prog)
         end
         local hasEntry = false
@@ -336,7 +344,8 @@ local function describe(c)
     return text
 end
 
--- true and a message, or false, why and a hint (then nothing was changed).
+-- true, a message, nil and the manifest's program entry, or false, why and a
+-- hint (then nothing was changed).
 local function update(s, m)
     local release = s.branch == "release"
     if fs.exists(JOURNAL) then return false, "an earlier update is unfinished" end
@@ -402,7 +411,7 @@ local function update(s, m)
     end
     if #changes == 0 then
         remember()
-        return true, "Up to date."
+        return true, "Up to date.", nil, prog
     end
     local notes = {}
     for _, c in ipairs(changes) do
@@ -419,7 +428,7 @@ local function update(s, m)
     end
     if selfUpdated then print("The new updater runs from the next boot.") end
     tell(told)
-    return true, "Updated."
+    return true, "Updated.", nil, prog
 end
 
 ------------------------------------------------------------------
@@ -470,8 +479,168 @@ local function choose(branch)
 end
 
 ------------------------------------------------------------------
+-- basehub.cfg: the channel and key notify.lua sends base alerts with.
+-- Offered after a successful update of a program flagged basehub = true
+-- in the manifest, when there is no basehub.cfg. Never overwritten, except
+-- by "startup basehub" (redo). Every line fits a turtle (39 columns).
+------------------------------------------------------------------
+
+local function trim(s) return (s or ""):match("^%s*(.-)%s*$") end
+
+-- The values in basehub.cfg, or the defaults for any that are missing or bad.
+local function basehubValues()
+    local cur = { channel = DEFAULT_CHANNEL, key = "" }
+    local t = textutils.unserialise(readFile(BASEHUB) or "")
+    if type(t) == "table" then
+        local c = t.channel
+        if type(c) == "number" and c == math.floor(c) and c >= 0 and c <= 65534 then cur.channel = c end
+        if type(t.key) == "string" then cur.key = t.key end
+    end
+    return cur
+end
+
+local function showValues(v)
+    local text = "channel " .. v.channel .. ", key \"" .. v.key .. "\""
+    if #text <= 39 then print(text) else print("channel " .. v.channel .. ",") print("key \"" .. v.key .. "\"") end
+end
+
+-- Asks for channel and key until they are confirmed. redo: Enter keeps the
+-- current key and a lone "-" empties it; otherwise Enter means no key.
+local function basehubAsk(cur, redo)
+    print("Alerts need an ender modem on a side.")
+    print("Use the SAME channel and key on every")
+    print("computer.")
+    while true do
+        local v = {}
+        while not v.channel do
+            write("Channel [" .. cur.channel .. "]: ")
+            local a = trim(read())
+            local n = tonumber(a)
+            if a == "" then v.channel = cur.channel
+            elseif a:match("^%d+$") and n and n <= 65534 then v.channel = n
+            else print("Type a whole number from 0 to 65534.") end
+        end
+        while not v.key do
+            write(redo and "Key (Enter keeps it, - for none): " or "Key (any word, Enter for none): ")
+            local a = trim(read())
+            if redo and a == "" then v.key = cur.key -- kept as it is, even a hand-written long one
+            else
+                if redo and a == "-" then a = "" end
+                if #a <= 32 and not a:find("[^\32-\126]") then v.key = a
+                else print("At most 32 letters, digits or signs.") end
+            end
+        end
+        if v.key == "" then
+            print("No key: anyone on this channel can")
+            print("send alerts.")
+        end
+        showValues(v)
+        write("Save? (Y/n): ")
+        if not trim(read()):lower():match("^n") then return v end
+    end
+end
+
+-- Writes v to a temporary file, reads it back, then moves it into place:
+-- a power cut never leaves half a basehub.cfg. Without redo, an existing
+-- basehub.cfg is never replaced; with redo it is first copied to .old.
+local function basehubSave(v, redo)
+    fs.delete(BASEHUB_TMP)
+    if not writeFile(BASEHUB_TMP, textutils.serialise({ channel = v.channel, key = v.key })) then
+        fs.delete(BASEHUB_TMP)
+        print("Could not save " .. BASEHUB .. " (disk full?).")
+        return false
+    end
+    if fs.exists(BASEHUB) then
+        if not redo then fs.delete(BASEHUB_TMP) return false end
+        fs.delete(BASEHUB .. ".old")
+        fs.copy(BASEHUB, BASEHUB .. ".old")
+        fs.delete(BASEHUB)
+    end
+    fs.move(BASEHUB_TMP, BASEHUB)
+    print("Saved " .. BASEHUB .. ".")
+    return true
+end
+
+-- The gate: Enter sets up, N never asks here again, 20 s runs the program.
+local function basehubGate()
+    -- Discard input queued before the gate (pause() ends on a key and
+    -- leaves its char: an "n" that dismissed a notice must not count).
+    local drain = os.startTimer(0)
+    repeat local ev, a = os.pullEvent() until ev == "timer" and a == drain
+    print("Base alerts are not set up")
+    print("(no " .. BASEHUB .. ").")
+    print("Enter: set up now    N: never ask here")
+    print("Skipping in " .. GATE_SECONDS .. " s.")
+    local timer = os.startTimer(GATE_SECONDS)
+    while true do
+        local ev, a = os.pullEvent()
+        if ev == "timer" and a == timer then return end
+        if ev == "key" and (a == keys.enter or a == keys.numPadEnter) then break end
+        if ev == "char" and (a == "n" or a == "N") then
+            os.cancelTimer(timer)
+            pcall(fs.makeDir, WORK)
+            if writeFile(NOBASEHUB, "") then print("Not asking again here.") end
+            print("To set up later: startup basehub")
+            return
+        end
+    end
+    os.cancelTimer(timer)
+    basehubSave(basehubAsk({ channel = DEFAULT_CHANNEL, key = "" }, false), false)
+end
+
+-- After a successful update: the gate, or a warning for a broken file.
+local function basehubBoot(prog)
+    if prog.basehub ~= true then return end
+    if fs.exists(BASEHUB) then
+        if not fs.isDir(BASEHUB) and type(textutils.unserialise(readFile(BASEHUB) or "")) ~= "table" then
+            print(BASEHUB .. " is broken: edit it, or")
+            print("run: startup basehub")
+            pause(FAIL_PAUSE)
+        end
+        return
+    end
+    if not fs.exists(NOBASEHUB) then basehubGate() end
+end
+
+-- "startup basehub": set up again. No network; does not run the program.
+local function basehubRedo()
+    fs.delete(NOBASEHUB)
+    if fs.isDir(BASEHUB) then print(BASEHUB .. " is a folder: remove it first.") return end
+    if fs.exists(BASEHUB) then
+        print("Now: (Enter keeps a value)")
+        showValues(basehubValues())
+    else
+        print("No " .. BASEHUB .. " yet.")
+    end
+    -- "Enter keeps it" only when there is a file to keep values from
+    local v = basehubAsk(basehubValues(), fs.exists(BASEHUB))
+    local t = textutils.unserialise(readFile(BASEHUB) or "")
+    local same = type(t) == "table" and t.channel == v.channel and t.key == v.key
+    if same then for k in pairs(t) do if k ~= "channel" and k ~= "key" then same = false end end end
+    if same then
+        print("No change: " .. BASEHUB .. " kept as it is.") -- byte for byte (it may be hand-written)
+        return
+    end
+    if basehubSave(v, true) then print("Reboot to use it.") end
+end
+
+-- A problem in the setup never stops the program from starting (Ctrl+T still stops it).
+local function protect(fn, arg)
+    local ok, err = pcall(fn, arg)
+    if not ok then
+        if tostring(err):find("Terminated", 1, true) then error(err, 0) end
+        print("Alert setup failed: " .. tostring(err))
+    end
+end
+
+------------------------------------------------------------------
 -- Boot
 ------------------------------------------------------------------
+
+if args[1] == "basehub" then -- never a branch name
+    protect(basehubRedo)
+    return
+end
 
 recover()
 local running = shell.getRunningProgram and shell.getRunningProgram() or SELF
@@ -495,11 +664,13 @@ if not settings then
 end
 
 print("Updater: " .. settings.program .. " (" .. settings.branch .. ")")
+local updated = nil -- this boot's program entry, once the update succeeded
 while true do
-    local ok, msg, hint = update(settings, manifest)
+    local ok, msg, hint, prog = update(settings, manifest)
     manifest = nil
     if ok then
         print(msg)
+        updated = prog
         break
     end
     print("Update failed, nothing changed:")
@@ -514,6 +685,7 @@ while true do
     print("Retrying in " .. RETRY_SECONDS .. " s (Ctrl+T to cancel).")
     sleep(RETRY_SECONDS)
 end
+if updated then protect(basehubBoot, updated) end
 
 while true do
     if shell.run(settings.program) then break end -- normal exit (Ctrl+T): don't restart

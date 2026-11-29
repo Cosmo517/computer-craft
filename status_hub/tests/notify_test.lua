@@ -212,6 +212,13 @@ do
     check("negative channel: default", c.channel == 4210)
     c = cfgOf('{ channel = 65534, key = "abc" }')
     check("valid config read, no problem", c.channel == 65534 and c.key == "abc" and c.found and c.problem == nil)
+    c = cfgOf('{ channel = 4210, key = mykey }')
+    check("A2: unquoted key is a problem, not 'no key'", c.key == "" and c.channel == 4210 and c.problem
+        and c.problem:find("key must be text in quotes", 1, true), c.problem)
+    c = cfgOf('{ channel = 4210, key=mykey }')
+    check("A2: ... also without spaces", c.problem and c.problem:find("key must be text in quotes", 1, true), c.problem)
+    c = cfgOf('{ channel = 4210 }')
+    check("A2: no key at all is still fine", c.problem == nil and c.key == "")
     c = cfgOf('"just a string"')
     check("non-table file: defaults, problem", c.channel == 4210 and c.found and c.problem ~= nil)
     local _, S = cfgOf(nil)
@@ -299,6 +306,28 @@ do
     local gaps = true
     for i = 2, #L4.sent do if L4.sent[i].t - L4.sent[i - 1].t < 10000 then gaps = false end end
     check("B2: a flood of other events does not make it send more than its heartbeat", gaps and #L4.sent >= 2)
+end
+
+-- deliver: snapshots go to a function instead of the modems --------------------------------------
+do
+    local S = SIM.newSender({ cid = 7, cfg = '{ channel = 4210, key = "k" }' })
+    S.notify.setup("navhud")
+    local got = {}
+    S.notify.deliver(function(msg) got[#got + 1] = msg end)
+    S.notify.warn("Save failed: nav.db", "disk full")
+    check("deliver: the snapshot goes to the function", #got == 1 and got[1].src == "navhud" and got[1].cid == 7
+        and got[1].key == "k" and got[1].events[1].title == "Save failed: nav.db")
+    check("deliver: nothing sent on the modems", #S.sent == 0)
+    S.notify.tick()
+    SIM.now = SIM.now + 10000
+    S.notify.tick()
+    check("deliver: heartbeats too", #got >= 2 and got[#got].hb > 0 and #S.sent == 0)
+    S.notify.deliver(function() error("boom") end)
+    local ok = pcall(S.notify.crit, "x")
+    check("deliver: an error in the function never escapes", ok)
+    S.notify.deliver("not a function")
+    S.notify.crit("y")
+    check("deliver: a non-function is ignored", #S.sent == 0)
 end
 
 -- the stub include -----------------------------------------------------------------------------------------

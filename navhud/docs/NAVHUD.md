@@ -7,10 +7,11 @@ NavHUD shows a route through your base in AR goggles. You build a graph of waypo
 2. Link your goggles (right-click the controller while holding them) and wear them.
 3. Optional, for the radar: attach an **Advanced Peripherals Player Detector** to the computer. NavHUD also picks it up if you attach it later.
 4. On the computer, from its root folder, `navhud` starts the program. It prints the graph size and whether it found the chat box. Press Ctrl+T to stop.
+5. Optional, for base alerts: an **ender modem** on a side, and an advanced monitor (4x3 or larger). See "Base alerts" below.
 
 **Auto-start:** `startup.lua` (the base updater, which also keeps NavHUD up to date) starts NavHUD whenever the computer boots or its chunk reloads. If NavHUD crashes, it prints the error and restarts after 5 s. Ctrl+T stops it for good (also during the 5 s wait) until the next boot. To turn auto-start off, rename or delete `startup.lua`.
 
-Files: `navhud.lua` (the program), `navlib.lua`, `radarlib.lua`, `sitelib.lua`, `hudcfg.lua` and `visitlib.lua` (logic), `navstore.lua` (file handling), `startup.lua` (the updater: updates and auto-start), `nav.db` (the saved graph, rewritten after every change), `radar.db` (base zones and the trusted list), `hud.cfg` (HUD settings) and `visits.db` (the visit log).
+Files: `navhud.lua` (the program), `navlib.lua`, `radarlib.lua`, `sitelib.lua`, `hudcfg.lua` and `visitlib.lua` (logic), `navstore.lua` (file handling), `hubapp.lua`, `hubui.lua`, `hublib.lua`, `notify.lua` and `ButtonManager.lua` (base alerts), `startup.lua` (the updater: updates and auto-start), `nav.db` (the saved graph, rewritten after every change), `radar.db` (base zones and the trusted list), `hud.cfg` (HUD settings), `visits.db` (the visit log), `basehub.cfg` (alert channel and key) and `hub_state` (the alerts).
 
 **Backups:** each time NavHUD starts with a good `nav.db`, it copies it to `nav.db.bak1`. The older copies move to `nav.db.bak2` and `nav.db.bak3`. If `nav.db` is ever unreadable, it is moved to `nav.db.bad`, and NavHUD loads the newest readable backup (or starts empty if there is none). If a save fails (for example a full disk), the old `nav.db` stays as it was and NavHUD tries again every 30 s. To go back to a backup by hand: stop NavHUD, then `delete nav.db` and `copy nav.db.bak1 nav.db`.
 
@@ -91,12 +92,35 @@ A **site** is a radar base zone (`!base set <radius> <name>`, see Radar below): 
 | Command | What it does |
 |---|---|
 | `!hud` | Show the settings. |
-| `!hud <element> on` / `off` | Show or hide an element: `status` (the "NavHUD REC EDIT" line), `card` (navigation card), `radar` (radar panel), `messages` (the reply lines). Hiding the card keeps the route lines; hiding the radar panel keeps ESP. |
-| `!hud move <element> <corner>` | `topleft`, `topright`, `bottomleft`, `bottomright`, or `bottom` (bottom centre, where the messages are by default). Elements in the same corner stack without overlapping (in the order status, card, radar, messages). The bottom positions stay above the hotbar, hearts and food bar. |
+| `!hud <element> on` / `off` | Show or hide an element: `status` (the "NavHUD REC EDIT" line), `card` (navigation card), `alerts` (the base alerts panel, alias `alert`), `radar` (radar panel), `messages` (the reply lines). Hiding the card keeps the route lines; hiding the radar panel keeps ESP; hiding the alerts panel keeps `!alerts`. |
+| `!hud move <element> <corner>` | `topleft`, `topright`, `bottomleft`, `bottomright`, or `bottom` (bottom centre, where the messages are by default). Elements in the same corner stack without overlapping (in the order status, card, alerts, radar, messages). The bottom positions stay above the hotbar, hearts and food bar. |
 | `!hud color <route\|trusted\|stranger> <colour>` | A colour name (`red`, `dark_red`, `gold`, `aqua`, `light_purple`, ... the Minecraft chat colours, plus `orange`, `pink`, `cyan`, `lime`) or `RRGGBB` hex, or `default`. `route` colours the route lines and the destination pole; `trusted` and `stranger` colour the radar panel names and ESP. |
 | `!hud reset` | Back to the defaults. |
 
-Settings are saved in `hud.cfg` (written safely like the other files). If it is missing or broken, NavHUD uses the defaults (it says so on the computer) and rewrites it at the next `!hud` change. The defaults look exactly like NavHUD before HUD settings existed.
+`!hud` shows the settings on screen in three short lines (corners shortened to `tl`, `tr`, `bl`, `br`, `bottom`) and in full in chat.
+
+Settings are saved in `hud.cfg` (written safely like the other files). An older `hud.cfg` without `alerts` gets the default (on, top right). If it is missing or broken, NavHUD uses the defaults (it says so on the computer) and rewrites it at the next `!hud` change. The defaults look exactly like NavHUD before HUD settings existed.
+
+## Base alerts
+NavHUD is also the **base status hub**: the other base programs (smelter, wool farm, player info, tree farm) send alerts over an ender modem, and NavHUD shows them. Details, the monitor screen and moving from an old hub computer: `status_hub/README.md` in the repo.
+
+- **Goggles:** an `ALERTS (n)` panel (below the card, top right) lists the unacknowledged warnings (orange) and critical alerts (red), crit first, then newest, at most 3 lines and `+N more (!alerts)`. It is only there while something needs attention. Each line starts with the alert's number, e.g. `#42 smelter: Out of fuel`.
+- **Chat** (trusted players only; lists go only to you):
+
+| Command | What it does |
+|---|---|
+| `!alerts` | The active alerts: `5 active, 3 unacked`, then up to 6 lines like `#42 CRIT smelter: Out of fuel (5m)`. |
+| `!alerts <n>` | Everything about alert #n. |
+| `!ack <n>` | Acknowledge it: it leaves the panel. A condition (e.g. "Out of fuel") stays listed until fixed. |
+| `!ack all` | Acknowledge every active alert, except ones less than 5 s old (so you never dismiss one you haven't seen). |
+| `!alerts sources` | Every computer that sends alerts, with online / offline and when it was last heard. |
+| `!alerts forget <source>` | Remove a retired computer (`tree_farm#5` if two share a name). |
+| `!alerts help` | These commands. |
+
+- **Monitor** (optional): an advanced monitor, 4x3 or larger, shows Active / History / Sources with Ack buttons.
+- **Setup:** an ender modem on a side of this computer and the same `basehub.cfg` (`{ channel = 4210, key = "..." }`) here and on every sender. The updater asks for it once; `startup basehub` changes it. The terminal shows `Alerts: channel 4210, key set; modem back (wireless); monitor ...` at start. Keep this computer chunk loaded, or no alerts arrive.
+- **NavHUD's own alerts:** a failed save (`Save failed: nav.db`), an unreadable file at start (`Unreadable file: hub_state` means the old alerts were lost), `No modem for alerts` (10 s without a modem), `Wrong key: computer <id>` (a sender with another key), intruders (History only), and a crash. A computer that stops reporting shows as `<name>: offline`.
+- Without the alert files NavHUD works as before and prints `Alerts off: <reason>`.
 
 ## Limits (v1)
 - **Everyone sees the same picture.** All goggles linked to this controller show one route: the route of the player who last typed `!nav <place>`. Per-player views need a future mod feature.

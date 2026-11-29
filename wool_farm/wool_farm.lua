@@ -1,4 +1,4 @@
--- version: 1
+-- version: 2
 --[[
     Wool Farm Management System
 
@@ -143,9 +143,37 @@ local function loadChestConfig()
     return cfg
 end
 
+------------------------------------------------------------------
+-- BASE ALERTS to the status hub (works without notify.lua or a modem)
+------------------------------------------------------------------
+local okNotify, notify = pcall(require, "notify")
+if not okNotify then
+    notify = setmetatable({ loop = function() while true do sleep(3600) end end },
+        { __index = function() return function() end end })
+end
+notify.setup("wool")
+
+local alert = {
+    SHEARS_LOW = 4,          -- "Shears low" at this many spares or fewer
+    SHEARS_CRIT_SLEEP = 60,  -- refill loop sleep while "Out of shears" is raised (else 600)
+    CHEST_HOLD = 30,         -- seconds of missing chests before the alert
+    failing = {},            -- title -> true while a once-per-streak event is failing
+    storage = {},            -- itemName -> clean passes since it was last blocked
+}
+
+-- Once per streak: sent when the work starts failing, again only after alert.ok.
+function alert.fail(title, detail)
+    if not alert.failing[title] then
+        alert.failing[title] = true
+        notify.warn(title, detail)
+    end
+end
+function alert.ok(title) alert.failing[title] = nil end
+
 local chestConfig, configProblem = loadChestConfig()
 if not chestConfig then
     for _, line in ipairs(configProblem) do print(line) end
+    notify.crit("Wool farm not configured", table.concat({ configProblem[1], configProblem[2], configProblem[3] }, " "))
     return
 end
 
@@ -174,9 +202,13 @@ end
 -- (a normal exit, so the updater does not restart it).
 do
     local shown = nil
+    local since = os.clock()
     while true do
         local problems = chestProblems()
         if #problems == 0 then break end
+        if os.clock() - since >= alert.CHEST_HOLD then
+            notify.raise("chests", "crit", "Wool farm waiting for chests", table.concat(problems, ";"))
+        end
         local text = table.concat(problems, "\n")
         if text ~= shown then -- print again only when something changed
             shown = text
@@ -198,7 +230,9 @@ do
             end
             if (ev == "timer" and a == timer) or ev == "peripheral" then break end
         end
+        notify.tick()
     end
+    notify.clear("chests")
     if shown then print("wool_farm: all chests found, starting.") end
 end
 local retrieveChestName = chestConfig.retrieve -- retrieved wool is delivered here
@@ -213,6 +247,10 @@ local ignore_chests = {
 }
 
 local monitor = peripheral.find("monitor")
+if not monitor then
+    notify.crit("Wool farm failed to start", "no monitor")
+    error("wool_farm: no monitor found (attach an advanced monitor)", 0)
+end
 monitor.setTextScale(0.5)
 monitor.setBackgroundColor(colors.black)
 monitor.clear()
@@ -403,6 +441,8 @@ end
 -- Saves chest_wool_data, logging (not throwing) on failure.
 local function saveChestData()
     local ok, err = save(chest_wool_data_file, chest_wool_data)
+
+    if ok then alert.ok("Wool save failed") else alert.fail("Wool save failed", tostring(err)) end
 
     if not ok and logMessage then
         logMessage("Save error", "Failed to save chest data: " .. tostring(err))
@@ -971,10 +1011,13 @@ local function relieveMainChest(itemName, lists, chestName, sourceChest)
         pushInto(backupName)
     end
 
+    local noSpare = false
+
     if remainingToMove > 0 and hasWoolLeft() then
         -- nil here means no spare chest -- the player needs to connect
         -- more backup chests.
         local chosen = claimBackupChestFor(itemName)
+        noSpare = chosen == nil
 
         if chosen then
             pushInto(chosen)
@@ -997,43 +1040,77 @@ local function relieveMainChest(itemName, lists, chestName, sourceChest)
         saveChestData()
     end
 
-    return moved
+    return moved, noSpare
 end
 
 -- Each main chest is its own hopper-fed bank, so every one is checked and
 -- relieved independently in the same pass -- one chest being full (or
 -- failing) never holds up another. Call via withStorageLock
 -- (rebalanceAllColors does).
+-- Returns the amount moved and the storage state for the alert: "blocked"
+-- (a nearly full main chest that still holds this colour, nothing moved
+-- from it and no empty chest to claim), else "unknown" (a main chest
+-- failed), else "clean". A main chest that is not attached is skipped, so a
+-- removed chest cannot keep "Wool storage full" raised for good (if the full
+-- one is only unreachable for a while, the alert can clear and come back).
 local function rebalanceColor(itemName)
     local lists = chest_wool_data[itemName]
 
     if not lists then
-        return 0
+        return 0, "clean"
     end
 
     local totalMoved = 0
+    local blocked, unknown = false, false
 
     for _, chestName in ipairs(lists.main) do
         local sourceChest = chestsByName[chestName]
 
         if sourceChest then
-            local ok, result = pcall(function()
+            local ok, result, noSpare = pcall(function()
                 if isChestNearlyFull(sourceChest) then
                     return relieveMainChest(itemName, lists, chestName, sourceChest)
                 end
 
-                return 0
+                return 0, false
             end)
 
             if ok then
                 totalMoved = totalMoved + result
+                if result == 0 and noSpare then blocked = true end
             else
+                unknown = true
+                alert.rebalanceErr = true
+                alert.fail("Rebalance failed", chestName .. ": " .. tostring(result))
                 logMessage("Rebalance error", "Could not rebalance " .. chestName .. ": " .. tostring(result))
             end
         end
     end
 
-    return totalMoved
+    return totalMoved, (blocked and "blocked") or (unknown and "unknown") or "clean"
+end
+
+-- "Wool storage full": a blocked colour is listed, an unknown pass leaves
+-- it, two clean passes in a row remove it. Raised while any is listed.
+function alert.storagePass(states)
+    for itemName, state in pairs(states) do
+        if state == "blocked" then
+            alert.storage[itemName] = 0
+        elseif state == "clean" and alert.storage[itemName] then
+            alert.storage[itemName] = alert.storage[itemName] + 1
+            if alert.storage[itemName] >= 2 then alert.storage[itemName] = nil end
+        end
+    end
+    local names = {}
+    for _, entry in ipairs(WOOL_COLORS) do
+        if alert.storage[entry.itemName] then names[#names + 1] = entry.name end
+    end
+    if #names > 0 then
+        notify.raise("storage", "crit", "Wool storage full",
+            table.concat(names, ", ") .. ": connect an empty chest, then tap Scan")
+    else
+        notify.clear("storage")
+    end
 end
 
 -- Unassigns any backup chest that's completely empty, across every color
@@ -1087,10 +1164,15 @@ local function rebalanceAllColors()
     unassignEmptyBackups()
 
     local totalMoved = 0
+    local states = {}
 
     for _, entry in ipairs(WOOL_COLORS) do
-        totalMoved = totalMoved + rebalanceColor(entry.itemName)
+        local moved, state = rebalanceColor(entry.itemName)
+        totalMoved = totalMoved + moved
+        states[entry.itemName] = state
     end
+
+    alert.storagePass(states)
 
     return totalMoved
 end
@@ -1098,10 +1180,14 @@ end
 -- Always running via parallel.waitForAny, same as refillShearsLoop.
 local function rebalanceLoop()
     while true do
+        alert.rebalanceErr = false
         local ok, result = pcall(withStorageLock, rebalanceAllColors)
 
         if not ok then
+            alert.fail("Rebalance failed", tostring(result))
             logMessage("Rebalance error", "Rebalance error: " .. tostring(result))
+        elseif not alert.rebalanceErr then
+            alert.ok("Rebalance failed") -- a pass with no error at all
         end
 
         sleep(REBALANCE_INTERVAL_SECONDS)
@@ -1266,6 +1352,37 @@ end
 -- Always running via parallel.waitForAny alongside the UI loop -- the
 -- pause flag only skips the refill ACTION for one cycle, the loop (and
 -- its sleep cadence) never stops.
+-- Read-only shears check for the alert, run after every cycle (refilled,
+-- failed or paused). An error in it leaves the condition as it was.
+-- Returns true while "Out of shears" is raised.
+function alert.checkShears()
+    local ok, spares, bare = pcall(function()
+        local spareCount, anyBare = 0, false
+        for _, item in pairs(getConfiguredChest(shearsChestName, "Shears").list()) do
+            if item.name == "minecraft:shears" then spareCount = spareCount + item.count end
+        end
+        for _, dispenser in ipairs({ peripheral.find("minecraft:dispenser") }) do
+            local has = false
+            for _, item in pairs(dispenser.list()) do
+                if item.name == "minecraft:shears" then has = true end
+            end
+            if not has then anyBare = true end
+        end
+        return spareCount, anyBare
+    end)
+    if ok then
+        alert.shearsCrit = spares == 0 and bare
+        if alert.shearsCrit then
+            notify.raise("shears", "crit", "Out of shears", "no spare shears and a dispenser has none")
+        elseif spares <= alert.SHEARS_LOW then
+            notify.raise("shears", "warn", "Shears low", spares .. " spare shears left")
+        else
+            notify.clear("shears")
+        end
+    end
+    return alert.shearsCrit
+end
+
 local function refillShearsLoop()
     while true do
         if not shearRefillPaused then
@@ -1276,9 +1393,11 @@ local function refillShearsLoop()
             elseif not ok then
                 logMessage("Shear refill error", "Shear refill error: " .. tostring(moved))
             end
+
+            if ok then alert.ok("Shear refill failed") else alert.fail("Shear refill failed", tostring(moved)) end
         end
 
-        sleep(600)
+        sleep(alert.checkShears() and alert.SHEARS_CRIT_SLEEP or 600)
     end
 end
 
@@ -1555,9 +1674,13 @@ end
 -- Shared error path for the click handlers below: log the full error and
 -- show it in that tab's status label.
 local function reportError(labelId, what, err)
+    -- Ctrl+T during a button action: stop (wool_farm stopped.), no alert
+    if tostring(err):find("Terminated", 1, true) then error(err, 0) end
+
     local text = what .. " failed: " .. tostring(err)
 
     logMessage(what .. " error", text)
+    notify.warn("Wool " .. what:lower() .. " failed", tostring(err))
     pcall(ButtonManager.setText, labelId, text)
 end
 
@@ -1679,6 +1802,9 @@ ButtonManager.on("startDeposit", "click", function()
 
         for itemName, count in pairs(leftover) do
             local displayName = WOOL_ITEM_TO_INFO[itemName] and WOOL_ITEM_TO_INFO[itemName].name or itemName
+            if WOOL_ITEM_TO_INFO[itemName] then
+                notify.warn("No space for wool", count .. "x " .. displayName .. " left in the deposit chest")
+            end
             logMessage(
                 "Deposit overflow",
                 "Could not store " .. count .. "x " .. displayName .. " -- left in deposit chest (no space or unrecognized item)"
@@ -1901,4 +2027,16 @@ local function uiLoop()
     end
 end
 
-parallel.waitForAny(uiLoop, refillShearsLoop, rebalanceLoop, chestPollLoop)
+-- Ctrl+T: a normal exit (the updater does not restart it). Any other error
+-- is reported, then raised again (so the updater restarts the farm).
+local okRun, runErr = pcall(parallel.waitForAny, uiLoop, refillShearsLoop, rebalanceLoop, chestPollLoop, notify.loop)
+
+if not okRun then
+    if tostring(runErr):find("Terminated", 1, true) then
+        print("wool_farm stopped.")
+        return
+    end
+
+    notify.crit("Wool farm crashed", tostring(runErr))
+    error(runErr, 0)
+end

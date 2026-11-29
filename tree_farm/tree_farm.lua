@@ -48,6 +48,8 @@ K.MAX_DIGS           = 16   -- digs on one step without moving = blocked
 K.CFG_DEFAULTS       = { plantDelay = 120, harvestDelay = 300 }
 K.CFG_MAX            = 3600
 K.PICKAXE            = "minecraft:diamond_pickaxe"
+K.SAPLING_OK         = 16   -- saplings in slots 2+3 after a top-up from the chest that clear "Out of saplings"
+K.NO_SAPLINGS        = "Put oak saplings in the left chest."
 --------------------------------------------------------------------------------
 
 local DIR = ""
@@ -804,8 +806,11 @@ local function leftFullNote()
         .. "Make room in it; I wait only when my inventory is almost full."):format(where(), stacks))
 end
 
+-- I.tookSaplings: this top-up took saplings from the left chest (only that,
+-- or a full planting route, clears "Out of saplings": harvested ones never do).
 local function topUp()
     topUpNote = nil
+    I.tookSaplings = false
     while not I.saplingsFull() do
         local e = I.emptySlot(4, 16)
         if not e then return end
@@ -817,6 +822,7 @@ local function topUp()
         end
         local got = I.nameAt(e)
         if got == SP.sapling then
+            I.tookSaplings = true
             I.stowSaplings(e)
             if I.count(e) > 0 then
                 dropLeft(e) -- what does not go back is kept
@@ -887,6 +893,9 @@ local function homeRoutine()
         if I.nameAt(s) == SP.sapling then I.stowSaplings(s) end
     end
     topUp()
+    local held = 0
+    for _, s in ipairs({ 2, 3 }) do if I.nameAt(s) == SP.sapling then held = held + I.count(s) end end
+    if I.tookSaplings and held >= K.SAPLING_OK then clearCond("saplings") end
     -- 5. everything else into the left chest; a full chest is waited for only
     -- when the turtle is almost full
     local allIn = unloadLeft()
@@ -996,7 +1005,7 @@ local function reverseBack()
 end
 
 local function inconsistent()
-    raise("gps", "warn", "GPS readings inconsistent", "Check the GPS host coordinates. At " .. where() .. ".")
+    raise("gps", "warn", "GPS inconsistent", "Check the GPS host coordinates. At " .. where() .. ".")
     setStatus("GPS readings inconsistent")
 end
 
@@ -1329,12 +1338,15 @@ local function runRoute(kind)
     setStatus("")
     local ok, e = pcall(routeBody, kind)
     local why
-    if ok then why = "done"
+    if ok then
+        why = "done"
+        if kind == "plant" then clearCond("saplings") end -- planted without running short
     elseif e == X.REFILL then why = "refill"
     elseif e == X.STOPRUN then why = "stop"
     elseif e == X.SHORT then
         why = "done"
         setStatus("Saplings ran out again: the rest is left for the next cycle. Put oak saplings in the left chest.")
+        raise("saplings", "warn", "Out of saplings", K.NO_SAPLINGS)
     else error(e, 0) end
     if why ~= "stop" then
         state.returning = why
@@ -1426,7 +1438,8 @@ local function cycle()
                 saveState()
                 if runRoute(ph) == "done" then advance(ph) end
             else
-                setStatus("No saplings: planting skipped. " .. (topUpNote or "Put oak saplings in the left chest."))
+                setStatus("No saplings: planting skipped. " .. (topUpNote or K.NO_SAPLINGS))
+                raise("saplings", "warn", "Out of saplings", topUpNote or K.NO_SAPLINGS)
                 advance("plant")
             end
         else

@@ -1,6 +1,7 @@
 -- simlib.lua: shared mocks for the status hub tests and the UI harness.
 --   SIM.now            simulated clock (epoch ms), used by every mock os.epoch
---   SIM.newFs(files)   in-memory CC fs (nothing is written to disk)
+--   SIM.newFs(files)   in-memory CC fs (nothing is written to disk); F.failWrites,
+--                      F.failReads (hub_state* only: open throws), F.failMoves
 --   SIM.newSender(opt) a real notify.lua instance with its own globals
 --   SIM.copy(v)        deep copy (CC copies modem messages)
 --   SIM.check/SIM.done test counters ("N passed, M failed")
@@ -27,7 +28,7 @@ function SIM.sides() return { unpack(SIDES) } end
 
 -- In-memory fs ------------------------------------------------------------------
 function SIM.newFs(files)
-    local F = { files = files or {}, dirs = {}, failWrites = false }
+    local F = { files = files or {}, dirs = {}, failWrites = false, failReads = false, failMoves = false }
     local fs = {}
     local function norm(p)
         p = tostring(p):gsub("\\", "/")
@@ -50,6 +51,7 @@ function SIM.newFs(files)
     function fs.makeDir(p) F.dirs[norm(p)] = true end
     function fs.move(a, b)
         a, b = norm(a), norm(b)
+        if F.failMoves then error("Access denied", 2) end
         if F.files[b] ~= nil then error("File exists", 2) end
         if F.files[a] == nil then error("No such file", 2) end
         F.files[b], F.files[a] = F.files[a], nil
@@ -57,6 +59,7 @@ function SIM.newFs(files)
     function fs.open(p, mode)
         p = norm(p)
         if mode == "r" then
+            if F.failReads and p:find("^hub_state") then error("injected read failure: " .. p, 2) end
             local data = F.files[p]
             if data == nil or fs.isDir(p) then return nil, p .. ": No such file" end
             local pos = 1

@@ -18,7 +18,9 @@ raw { p = "basehub", v = 1, kind = "hud", key = "test", lines = {} }
 raw { p = "basehub", v = 1, kind = "snap", key = "test", src = "junky", cid = 9, boot = 1, n = 1, hb = 0, events = { { seq = 1, sev = "boom", title = "x" }, { seq = 2, sev = "warn", title = 5 } }, conds = { a = { sev = "info", title = "x" }, b = 5 } }
 wait 2
 expectnot "Forged"
-expect "All clear"
+# the rejected sender is reported once by NavHUD itself
+expect "Wrong key: computer 2"
+expect "CRIT 0  WARN 1"
 tap "Sources"
 expect "good"
 expect "junky"
@@ -30,7 +32,7 @@ wait 1
 expect "Tab here newline XXXXXXXXXXXXXXXXXXXXXXX"
 expectnot "XXXXXXXXXXXXXXXXXXXXXXXXXXXXXX"
 
-# 21 sources (the raw message from "x" above was valid, so it counts): the 21st is ignored and the header says SOURCES FULL
+# 21 sources (the raw message from "x" above was valid, so it counts; NavHUD itself is one): the 21st is ignored and the header says SOURCES FULL
 tap "Ack All"
 tap "Confirm"
 sender s3 3
@@ -65,10 +67,8 @@ sender s18 18
 info s18 "hi"
 sender s19 19
 info s19 "hi"
-sender s20 20
-info s20 "hi"
 # D3: only monitored sources (good, x) are counted
-expect "sources 2/2"
+expect "sources 3/3"
 expectnot "SOURCES FULL"
 sender s22 22
 warn s22 "From the 21st"

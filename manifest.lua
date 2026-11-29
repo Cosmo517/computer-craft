@@ -10,7 +10,9 @@
 -- configs:  downloaded only when missing, never overwritten (no version);
 --           fill = true: the program cannot run until it is filled in, so
 --           the updater tells the user to edit it when it creates one
--- programs: name = the program to run (its <name>.lua must be in files)
+-- programs: name = the program to run (its <name>.lua must be in files);
+--           basehub = true: it sends base alerts, so the updater offers to
+--           create basehub.cfg when there is none
 return {
     updater = { path = "updater/startup.lua", version = 1, size = 21304 },
 
@@ -20,8 +22,9 @@ return {
         ["wool_farm.lua"]     = { path = "wool_farm/wool_farm.lua", version = 1, size = 68744 },
         ["super_smelter.lua"] = { path = "super_smelter/super_smelter.lua", version = 1, size = 78121 },
         ["player_info.lua"]   = { path = "player_info/player_info.lua", version = 1, size = 35587 },
-        ["status_hub.lua"]    = { path = "status_hub/status_hub.lua", version = 1, size = 21750 },
         ["hublib.lua"]        = { path = "status_hub/hublib.lua", version = 1, size = 24174 },
+        ["hubapp.lua"]        = { path = "status_hub/hubapp.lua", version = 1, size = 0 },
+        ["hubui.lua"]         = { path = "status_hub/hubui.lua", version = 1, size = 0 },
         ["navhud.lua"]        = { path = "navhud/src/navhud.lua", version = 1, size = 77954 },
         ["navlib.lua"]        = { path = "navhud/src/navlib.lua", version = 1, size = 31914 },
         ["navstore.lua"]      = { path = "navhud/src/navstore.lua", version = 1, size = 3249 },
@@ -40,12 +43,13 @@ return {
     },
 
     programs = {
-        wool_farm     = { files = { "ButtonManager.lua", "wool_farm.lua" }, configs = { "wool.cfg" } },
-        super_smelter = { files = { "super_smelter.lua" }, configs = { "smelter.cfg" } },
-        player_info   = { files = { "player_info.lua" }, configs = { "player_info.cfg" } },
-        status_hub    = { files = { "notify.lua", "ButtonManager.lua", "hublib.lua", "status_hub.lua" } },
-        navhud        = { files = { "navlib.lua", "navstore.lua", "radarlib.lua", "sitelib.lua", "hudcfg.lua",
-                                    "visitlib.lua", "navhud.lua" } },
-        tree_farm     = { files = { "notify.lua", "tree_farm.lua" }, configs = { "tree_farm.cfg" } },
+        wool_farm     = { basehub = true, files = { "notify.lua", "ButtonManager.lua", "wool_farm.lua" },
+                          configs = { "wool.cfg" } },
+        super_smelter = { basehub = true, files = { "notify.lua", "super_smelter.lua" }, configs = { "smelter.cfg" } },
+        player_info   = { basehub = true, files = { "notify.lua", "player_info.lua" }, configs = { "player_info.cfg" } },
+        navhud        = { basehub = true, files = { "notify.lua", "ButtonManager.lua", "hublib.lua", "hubapp.lua",
+                                    "hubui.lua", "navlib.lua", "navstore.lua", "radarlib.lua", "sitelib.lua",
+                                    "hudcfg.lua", "visitlib.lua", "navhud.lua" } },
+        tree_farm     = { basehub = true, files = { "notify.lua", "tree_farm.lua" }, configs = { "tree_farm.cfg" } },
     },
 }

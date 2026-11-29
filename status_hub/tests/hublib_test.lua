@@ -136,7 +136,8 @@ do
     local a = H.activeList(h, SIM.now)
     check("newer event sorts before an older standing condition", a[1].title == "Wool save failed" and a[2] == c)
     local hl = H.hudLines(h, SIM.now)
-    check("goggle lines use the same order", hl.lines[1].text == "wool: Wool save failed" and hl.lines[2].text == "wool: Shears low")
+    check("goggle lines use the same order", hl.lines[1].text == "#" .. a[1].id .. " wool: Wool save failed"
+        and hl.lines[2].text == "#" .. c.id .. " wool: Shears low" and hl.lines[2].id == c.id, hl.lines[1].text)
 end
 
 -- Condition reopen and ack ----------------------------------------------------------------------------
@@ -207,7 +208,7 @@ do
     check("hb = 0 snapshot never clears conditions", not f.cleared)
     check("source still monitored after hb = 0 snapshot", h.state.sources["11:smelter"].monitored == true)
     step(h, {}, 2)
-    local off = find(h, "smelter offline")
+    local off = find(h, "offline")
     check("failed restart: offline raised after 45 s", off and off.sev == "warn" and off.kind == "cond" and isActive(h, off))
     check("old condition still in place and stale", not f.cleared and H.isStale(h, f))
     step(h, {}, 200)
@@ -217,7 +218,7 @@ do
     local T = sender("hubsend", 12)
     T.notify.warn("Test", "Hello"); feed(h2, T)
     step(h2, {}, 100)
-    check("hb = 0 only source is not monitored: never offline", not find(h2, "hubsend offline")
+    check("hb = 0 only source is not monitored: never offline", not find(h2, "offline")
         and H.sourceState(h2, "12:hubsend") == "not monitored")
     local m = T.last(); m = SIM.copy(m); m.n = 50; m.conds = { x = { sev = "warn", title = "Added by hb0" } }
     H.ingest(h2, m, SIM.now, KEY)
@@ -232,16 +233,16 @@ do
     local st = find(h, "Wool storage full")
     step(h, { S }, 20)
     step(h, {}, 44)
-    check("no offline at 44 s", not find(h, "wool offline"))
+    check("no offline at 44 s", not find(h, "offline"))
     step(h, {}, 1)
-    local off = find(h, "wool offline")
+    local off = find(h, "offline")
     check("offline at 45 s after the last message", off ~= nil and H.sourceState(h, "21:wool") == "offline")
     check("other conditions stay, marked stale", not st.cleared and H.isStale(h, st))
     check("offline itself is not stale", not H.isStale(h, off))
     S.notify.tick(); feed(h, S)
     check("any snapshot clears offline", off.cleared ~= nil and not H.isStale(h, st) and H.sourceState(h, "21:wool") == "online")
     step(h, {}, 50)
-    check("silent again within 2 min: offline record reopened", find(h, "wool offline") == off and not off.cleared and off.count == 2)
+    check("silent again within 2 min: offline record reopened", find(h, "offline") == off and not off.cleared and off.count == 2)
 end
 
 -- Hub restart -----------------------------------------------------------------------------------------------
@@ -266,17 +267,17 @@ do
     check("conditions stale until the source reports", H.isStale(h2, f2))
     check("no sources heard yet after restart: not green", H.summary(h2, SIM.now).color == "crit")
     step(h2, {}, 44)
-    check("45 s offline timer starts at hub boot", not find(h2, "smelter offline"))
+    check("45 s offline timer starts at hub boot", not find(h2, "offline"))
     S.notify.tick(); P.notify.tick(); feed(h2, S); feed(h2, P)
     check("not stale once reported", not H.isStale(h2, f2))
     check("event sent while the hub was down arrives once", countTitle(h2, "Furnaces disconnected") == 1)
     step(h2, { S, P }, 30)
     check("no duplicates from the re-sent buffer", nrec(h2) == 3 and j2.count == 1 and find(h2, "Furnaces disconnected").count == 1)
-    check("no offline for senders still running", not find(h2, "smelter offline") and not find(h2, "players offline"))
+    check("no offline for senders still running", not find(h2, "offline") and not find(h2, "offline"))
 
     local h3 = H.import(textutils.unserialise(saved), SIM.now)
     step(h3, {}, 45)
-    check("source that never reports after restart goes offline at 45 s", find(h3, "smelter offline") ~= nil)
+    check("source that never reports after restart goes offline at 45 s", find(h3, "offline") ~= nil)
 end
 
 -- Flood -----------------------------------------------------------------------------------------------------
@@ -436,7 +437,9 @@ do
     local ok, text = pcall(textutils.serialise, H.export(h))
     check("export serialises (no repeated tables)", ok, text)
     local h2 = H.import(textutils.unserialise(text), SIM.now)
-    check("round trip keeps the state", h2 and deepEq(H.export(h2), H.export(h)))
+    local s1 = H.export(h)
+    s1.nextId = s1.nextId + H.T.ID_GAP
+    check("round trip keeps the state (nextId + ID_GAP)", h2 and deepEq(H.export(h2), s1))
     check("export is a copy", H.export(h).records[1] ~= h.state.records[1])
     local bad = { nil, "x", 5, {}, { v = 2, nextId = 1, records = {}, sources = {} },
         { v = 1, nextId = 1, records = { { id = "x" } }, sources = {} },
@@ -448,6 +451,10 @@ do
     local s2 = H.export(h); s2.nextId = 1
     local h3 = H.import(s2, SIM.now)
     check("nextId repaired from records", h3.state.nextId > 2)
+    local h4 = H.import(H.export(h), SIM.now)
+    check("load adds ID_GAP to nextId (numbers never reused after a crash)", h4.state.nextId == h.state.nextId + 100)
+    S.notify.crit("After restart"); feed(h4, S)
+    check("a new record after a restart gets a number past the gap", find(h4, "After restart").id == h.state.nextId + 100)
 end
 
 -- Junk input ---------------------------------------------------------------------------------------------------------------
@@ -518,12 +525,14 @@ do
     gap(); S.notify.crit("Newer crit"); feed(h, S)
     local hl = H.hudLines(h, SIM.now)
     local texts = {}
-    for i, l in ipairs(hl.lines) do texts[i] = l.sev .. ":" .. l.text end
+    for i, l in ipairs(hl.lines) do texts[i] = l.sev .. ":" .. (l.text:gsub("^#%d+ ", "")) end
     check("crit first, then newest; 3 lines; more counts the rest",
         #hl.lines == 3 and texts[1] == "crit:smelter: Newer crit" and texts[2] == "crit:smelter: Out of fuel"
-        and texts[3] == "warn:smelter: Newest warn with a long tit" and hl.more == 1,
+        and texts[3]:find("^warn:smelter: Newest warn with a long") and hl.more == 1,
         string.format("%q", table.concat(texts, " | ") .. " more=" .. hl.more))
-    check("lines clipped to 36 chars", #hl.lines[3].text == 36)
+    check("lines clipped to 40 chars, #id included", #hl.lines[3].text == 40
+        and hl.lines[3].text:sub(1, #("#" .. hl.lines[3].id .. " ")) == "#" .. hl.lines[3].id .. " ", hl.lines[3].text)
+    check("each line carries its record id", hl.lines[2].id == find(h, "Out of fuel").id)
     H.ackAll(h, SIM.now)
     hl = H.hudLines(h, SIM.now)
     check("acked records leave the goggles", #hl.lines == 0 and hl.more == 0)
@@ -545,7 +554,7 @@ do
     check("forget clears its conditions and acks its events", find(h, "Wool storage full").cleared and find(h, "Wool farm crashed").acked)
     check("nothing Active after forget", #H.activeList(h, SIM.now) == 0)
     step(h, {}, 100)
-    check("forgotten source does not go offline", not find(h, "wool offline"))
+    check("forgotten source does not go offline", not find(h, "offline"))
     S.notify.tick(); feed(h, S)
     check("returns when it sends again", nsrc(h) == 1 and not find(h, "Wool storage full").cleared)
 end
@@ -608,7 +617,7 @@ do -- D6b: a condition cleared by Forget never reopens
     check("D6b: forgotten running source's condition returns as a new, unacked record",
         r2 and r2.id ~= r.id and not r2.cleared and not H.isAcked(r2) and r.cleared and r.forgotten)
     local hl = H.hudLines(h, SIM.now)
-    check("D6b: ... and is back in the goggles", hl.lines[1] and hl.lines[1].text == "wool: Wool storage full")
+    check("D6b: ... and is back in the goggles", hl.lines[1] and hl.lines[1].text == "#" .. r2.id .. " wool: Wool storage full")
     local h2 = roundTrip(h)
     check("D6b: forgotten flag survives a restart", find(h2, "Wool storage full", "cond") and h2.state.records[1].forgotten == true)
 end

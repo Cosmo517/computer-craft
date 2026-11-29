@@ -9,6 +9,7 @@ names:  updater   updater/startup.lua on a simulated computer + a fixture GitHub
         manifest  the repo's manifest.lua against the expected program table
         woolcfg   wool_farm.lua reading wool.cfg
         playerinfo player_info.lua finding its peripherals, reading player_info.cfg
+        smelter   super_smelter.lua's base alerts on stub chests and furnaces
         release   tools/release.ps1 on temp git repos (PowerShell)
         e2e       release.ps1 into a local bare repo, then the simulated computer
                   installs and updates from it (PowerShell + Lua)
@@ -29,7 +30,7 @@ ROOT = os.path.dirname(os.path.dirname(HERE))
 VENV = os.path.join(ROOT, "navhud", ".venv")
 VPY = os.path.join(VENV, "Scripts", "python.exe") if os.name == "nt" else os.path.join(VENV, "bin", "python")
 LUA_TESTS = {"updater": "updater_test.lua", "woolcfg": "woolcfg_test.lua", "manifest": "manifest_test.lua",
-             "playerinfo": "playerinfo_test.lua"}
+             "playerinfo": "playerinfo_test.lua", "smelter": "smelter_test.lua"}
 
 
 def ensure_lupa():
@@ -104,7 +105,7 @@ def main():
     args = [a for a in sys.argv[1:] if a not in ("-v", "--quick")]
     quick = "--quick" in sys.argv[1:]
     verbose = "-v" in sys.argv[1:]
-    names = args or ["updater", "manifest", "woolcfg", "playerinfo", "release", "e2e", "cobalt"]
+    names = args or ["updater", "manifest", "woolcfg", "playerinfo", "smelter", "release", "e2e", "cobalt"]
     failed = []
     for name in names:
         runs = [(name, None)] if name in ("release", "e2e", "cobalt") else [(name, "luajit")] + ([] if quick else [(name, "lua51")])

@@ -50,7 +50,8 @@ tap "Down 1"
 tap "Ack"
 wait 6
 expectrow 1 "DISK  NO MODEM  SOURCES FULL  NO KEY"
-expectrow 1 "CRIT 19"
+# NavHUD itself is one of the 20 sources, so s20 and s21 are not heard
+expectrow 1 "CRIT 18"
 expectbg 1 red
 failwrites off
 wait 6

@@ -4,10 +4,10 @@ detach monitor
 cfg "{ channel = 4300 }"
 start
 expectstate running
-expectterm "NO MONITOR"
-expectterm "Modem: NO MODEM"
+expectterm "monitor none"
+expectterm "no modem"
 expectterm "NO KEY"
-expectterm "channel 4300 (HUD 4301)"
+expectterm "Alerts: channel 4300"
 wait 5
 expectstate running
 
@@ -22,13 +22,14 @@ expectstate running
 resize 79 38
 expect "BASE STATUS"
 expect "NO MODEM  NO KEY"
-expectbg 1 gray
+# NavHUD itself reports (a source heard): All clear
+expectbg 1 green
 
 # modem attached later: listens, NO MODEM goes away
 modem left
 wait 2
 expectnot "NO MODEM"
-expectterm "Modem: left"
+expectterm "modem left (wireless)"
 sender navhud 4 loop
 wait 2
 warn navhud "Save failed: nav.db"
@@ -38,7 +39,7 @@ expecthud 1 0 "navhud: Save failed: nav.db"
 
 # monitor unplugged and a bigger one attached: the list gets more rows
 detach monitor
-expectterm "NO MONITOR"
+expectterm "Monitor detached"
 warn navhud "Unreadable file: hud.cfg"
 wait 2
 monitor 100 50
@@ -53,8 +54,17 @@ resize 79 38
 expectrow 36 "Ack All"
 expectrow 26 "Tap a row"
 
-# modem removed while running
+# modem removed while running: after 10 s NavHUD warns about itself (basehub.cfg exists)
 detach modem
 wait 2
 expect "NO MODEM"
+expectnot "No modem for alerts"
+wait 10
+expect "No modem for alerts"
+# (the two warns of the sender named navhud above are also still there)
+expecthud 3 0 "navhud: No modem for alerts"
+modem back
+wait 12
+expectnot "No modem for alerts"
+expecthud 2 0
 expectnoerrors

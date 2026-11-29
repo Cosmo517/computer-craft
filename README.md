@@ -5,15 +5,20 @@ it up to date itself from this repo's `release` branch.
 
 | Program | Files the updater keeps up to date | Downloaded once, never overwritten | Data it never touches |
 |---|---|---|---|
-| `wool_farm` | wool_farm.lua, ButtonManager.lua | wool.cfg | chest_wool_data, activity_log.dat, ui_state.dat |
-| `super_smelter` | super_smelter.lua | smelter.cfg | smelter_setup, smelter_stats, smelter_state, smelter.log |
-| `player_info` | player_info.lua | player_info.cfg | player_data.txt, marks.txt |
-| `status_hub` | status_hub.lua, hublib.lua, notify.lua, ButtonManager.lua | | basehub.cfg, hub_state |
-| `navhud` | navhud.lua, navlib.lua, navstore.lua, radarlib.lua, sitelib.lua, hudcfg.lua, visitlib.lua | | nav.db, radar.db, visits.db, hud.cfg |
+| `wool_farm` | wool_farm.lua, ButtonManager.lua, notify.lua | wool.cfg | chest_wool_data, activity_log.dat, ui_state.dat, basehub.cfg |
+| `super_smelter` | super_smelter.lua, notify.lua | smelter.cfg | smelter_setup, smelter_stats, smelter_state, smelter.log, basehub.cfg |
+| `player_info` | player_info.lua, notify.lua | player_info.cfg | player_data.txt, marks.txt, basehub.cfg |
+| `navhud` (also the status hub) | navhud.lua, navlib.lua, navstore.lua, radarlib.lua, sitelib.lua, hudcfg.lua, visitlib.lua, hubapp.lua, hubui.lua, hublib.lua, notify.lua, ButtonManager.lua | | nav.db, radar.db, visits.db, hud.cfg, basehub.cfg, hub_state |
 | `tree_farm` (turtle) | tree_farm.lua, notify.lua | tree_farm.cfg | tree_farm_setup, tree_farm_state, basehub.cfg |
 
-Docs per program: `status_hub/README.md`, `navhud/README.md`, `tree_farm/README.md`
-(the farm, GPS hosts and turtle setup).
+Every program sends base alerts (`notify.lua`) to the status hub, which runs
+inside NavHUD (goggles, chat and an optional monitor). Docs per program:
+`status_hub/README.md` (the hub, alerts, moving from the old hub computer),
+`navhud/README.md`, `tree_farm/README.md` (the farm, GPS hosts and turtle
+setup). There is no separate `status_hub` program any more: a computer still
+set to it says `status_hub is not in the manifest.` and keeps running its
+installed old hub until you retire it (`status_hub/README.md`, "Moving from a
+hub computer").
 
 | Path | What |
 |---|---|
@@ -56,7 +61,9 @@ every boot:
 3. Replaced files are kept, one backup each, in `.update/old/` (`ls` hides
    dot folders: `cd .update/old`). A reboot or a full disk part-way never
    leaves the computer unable to start: the next boot finishes the update.
-4. It runs the program. If the program stops with an error it is restarted
+4. Only for a program that sends alerts, when the update succeeded and there
+   is no `basehub.cfg`: the alert setup gate (see Base alerts below).
+5. It runs the program. If the program stops with an error it is restarted
    after 5 s; Ctrl+T (or the program ending normally) stops it. Updates are
    checked at boot only: reboot to update.
 
@@ -66,10 +73,10 @@ would hide it), and starts the installed copy. If the program is not
 installed yet it retries every 30 s (Ctrl+T cancels). A download that does
 not answer is given up after 20 s.
 
-Ctrl+T: once running, `wool_farm` and `player_info` do not catch Ctrl+T, so
-CC reports it as an error and the updater says "stopped with an error" and
-counts down; press Ctrl+T again during the 5 s to stop for good. (While they
-wait for a chest or peripheral at start, Ctrl+T stops them at once.)
+Ctrl+T stops a running program at once: `wool_farm` prints `wool_farm
+stopped.` and `player_info` prints `player_info stopped.`, both a normal exit,
+so the updater does not restart them. Any other error is sent as an alert
+("Wool farm crashed", "Player Info crashed") and the program is restarted.
 
 ### Switching an existing computer to the updater
 
@@ -104,9 +111,77 @@ shipped one back). The shipped configs hold only blank or generic settings,
 never one base's setup: `wool.cfg` has no chest names, `smelter.cfg` leaves
 its peripherals unset (the first run asks) and has vanilla fuel and item
 lists, `player_info.cfg` finds its peripherals automatically.
-`basehub.cfg` is never created: write it yourself (`status_hub/README.md`).
+`basehub.cfg` is never downloaded or overwritten; the updater only helps
+create it (next section).
 
 The updater updates itself the same way; the new copy runs from the next boot.
+
+## Base alerts (basehub.cfg)
+
+Every program sends alerts to the status hub in NavHUD with the channel and
+key in `basehub.cfg`, for example `{ channel = 4210, key = "change-me" }`. Use
+the **same** channel and key on **every** computer, and give each an ender (or
+wireless) modem on a side (a turtle: equipped). Without the file the defaults
+apply (channel 4210, no key). Details, hardware and the in-game checks:
+`status_hub/README.md`.
+
+**Setup gate.** After a boot whose update succeeded, a program that sends
+alerts (`basehub = true` in `manifest.lua`: all of them) shows, when there is
+no `basehub.cfg`:
+
+    Base alerts are not set up
+    (no basehub.cfg).
+    Enter: set up now    N: never ask here
+    Skipping in 20 s.
+
+- **Enter:** asks `Channel [4210]:` (a whole number 0-65534) and `Key (any
+  word, Enter for none):` (at most 32 characters; no key means anyone on the
+  channel can send alerts), shows them, `Save? (Y/n)`; `n` asks both again.
+  The file is written whole (a power cut never leaves half of one), then the
+  program starts.
+- **N:** never asks on this computer again (`.update/nobasehub`).
+- **Nothing for 20 s:** the program starts and the gate shows again at the
+  next boot, so an unattended reboot waits at most 20 s.
+- Offline boots, failed updates and an existing `basehub.cfg` never show it.
+  A `basehub.cfg` that is not a `{ ... }` table is reported (`basehub.cfg is
+  broken`) and left alone.
+
+**Changing it:** stop the program (Ctrl+T), run `startup basehub`, then
+reboot. It shows the current values (Enter keeps each, even a hand-written
+key the questions would not accept; a lone `-` empties the key), and only when
+you answer yes at Save copies the old file to `basehub.cfg.old` and writes the
+new one. Keeping both values leaves the file exactly as it is. It needs no network and does not
+run the program. It also turns the gate back on after `N`. By hand: `edit
+basehub.cfg`.
+
+**Computers installed before this release** run the old updater at their
+first boot after it: that boot installs the new programs and the new updater
+(`The new updater runs from the next boot.`) and runs with the existing
+`basehub.cfg` or the defaults. The gate appears from the second boot. So on
+each sender: reboot, let it start, hold Ctrl+T, run `startup basehub` and
+enter the base's channel and key, reboot (or reboot twice and press Enter at
+the gate). The full order for moving the hub into NavHUD is in
+`status_hub/README.md`, "Moving from a hub computer".
+
+**A computer with a folder named `startup`** never updates `startup.lua`, so it
+has neither the gate nor `startup basehub`: write `basehub.cfg` by hand
+(`edit basehub.cfg`), then reboot.
+
+What each program sends (the hub merges repeats; nothing is sent on Ctrl+T):
+
+| Program | Alerts |
+|---|---|
+| `super_smelter` (`smelter`) | Chest missing, Out of fuel, Output chest full (critical while items are queued), Output chest low, Furnaces waiting for fuel, Unknown fuel, Jam cleared, Furnaces disconnected, Smelter error / failed to start. Checked every 5 s, raised after 10 s. While paused: no fuel, waiting or full-output critical |
+| `wool_farm` (`wool`) | Not configured, Waiting for chests (after 30 s), Out of shears, Shears low, Wool storage full, No space for wool, Wool <action> failed, Wool save failed, Rebalance failed, Shear refill failed, Failed to start, Crashed |
+| `player_info` (`players`) | Player Info stopped (bad config), Device missing (after 30 s), `<name>` joined / left (History only), Player Info crashed |
+| `tree_farm` | Turtle blocked, chest problems, No GPS fix, GPS inconsistent, Out of fuel, Out of saplings, Turtle outside farm: see `tree_farm/README.md` |
+| `navhud` | its own alerts: `status_hub/README.md` |
+
+Wool shears: after restocking, "Out of shears" can take about 1 min to change
+and "Shears low" up to 10 min to clear (the shears are checked once per refill
+cycle: every minute while out, otherwise every 10 minutes). "Wool storage
+full" means a nearly full main chest that no empty chest can relieve: connect
+an empty chest, then tap Scan; it clears after two clean rebalance passes.
 
 ## Wool farm chests (wool.cfg)
 
@@ -174,7 +249,9 @@ number). It is the only number you edit.
   `files` in `manifest.lua` (`["name.lua"] = { path = "folder/name.lua", version = 1, size = 0 },`
   on one line) and add its name to the program's `files` list.
 - **Add a program:** its entry file must be `<program>.lua`; add the files as
-  above and a line under `programs`. Program files must end in `.lua`.
+  above and a line under `programs`. Program files must end in `.lua`. A
+  program that sends alerts lists `notify.lua` and has `basehub = true` (the
+  updater then offers to create `basehub.cfg`).
 - **Add a config file** (downloaded only if missing): a line under `configs`,
   `["name.cfg"] = { path = "folder/name.cfg", size = 0 },` (the release script
   adds `size` if you leave it out), and the name in the program's `configs`
@@ -275,8 +352,8 @@ Everything runs on temp copies; nothing touches a Minecraft folder or GitHub.
 Python with `lupa` (`navhud/.venv`, created by the NavHUD runner) and Windows
 PowerShell 5.1:
 
-    python updater\tests\run.py          # updater, wool.cfg, release script, end to end
-    python status_hub\tests\run.py       # status hub
+    python updater\tests\run.py          # updater, senders, release script, end to end
+    python status_hub\tests\run.py       # status hub rules, hubapp/hubui, notify, UI scripts
     python tree_farm\tests\run.py        # tree farm turtle (a few minutes; --quick: LuaJIT only)
     cd navhud ; python tests\run_all.py  # NavHUD
 
@@ -284,10 +361,11 @@ PowerShell 5.1:
 
 | Test | What |
 |---|---|
-| `updater` | `updater/startup.lua` on a simulated computer and a simulated GitHub serving a fixed fixture (small generated program files, so it does not depend on the repo's current versions, programs or configs; the release script runs it whenever the updater changed): every acceptance criterion, failure injection (offline, HTTP off, blocked, 404, hung, truncated, HTML, stale, wrong size, broken manifests), a power cut at every single disk change of an update, full disks, `main` and switching branches, migrating hand-edited computers, the restart loop, pauses, 51-column output |
-| `manifest` | the repo's `manifest.lua` against the expected program table (which files and configs each program gets), headers present, configs return tables |
-| `playerinfo` | the real `player_info.lua` on stub peripherals: auto-detection (sides, wired names, old and new type names, several, missing, attached later), `player_info.cfg` settings, `chatBrackets` lengths and broken files |
-| `woolcfg` | the real `wool_farm.lua` with blank, missing, partial, complete and broken `wool.cfg` files: it stops cleanly before touching any chest or data; misspelled, absent and non-chest names: it waits (Ctrl+T stops it) and starts once they appear |
+| `updater` | `updater/startup.lua` on a simulated computer and a simulated GitHub serving a fixed fixture (small generated program files, so it does not depend on the repo's current versions, programs or configs; the release script runs it whenever the updater changed): every acceptance criterion, failure injection (offline, HTTP off, blocked, 404, hung, truncated, HTML, stale, wrong size, broken manifests), a power cut at every single disk change of an update, full disks, `main` and switching branches, migrating hand-edited computers, the restart loop, pauses, 51-column output; the `basehub.cfg` setup gate (Enter, N, timeout, input queued before it, bad answers, power cuts, unflagged programs, offline boots, existing files) and `startup basehub` |
+| `manifest` | the repo's `manifest.lua` against the expected program table (which files and configs each program gets, the `basehub` flags), headers present, configs return tables |
+| `playerinfo` | the real `player_info.lua` on stub peripherals: auto-detection (sides, wired names, old and new type names, several, missing, attached later), `player_info.cfg` settings, `chatBrackets` lengths and broken files; its alerts (recording `notify` stub) and running without `notify.lua` |
+| `woolcfg` | the real `wool_farm.lua` with blank, missing, partial, complete and broken `wool.cfg` files: it stops cleanly before touching any chest or data; misspelled, absent and non-chest names: it waits (Ctrl+T stops it) and starts once they appear; its startup alerts and running without `notify.lua` |
+| `smelter` | the real `super_smelter.lua` on stub chests and furnaces (they never smelt) with a recording `notify` stub: every condition and its 10 s hold, paused, a detached or silent chest, the idle-furnace fuel reset, the events, running without `notify.lua` |
 | `release` | `tools/release.ps1` on a temp git repo with a local bare remote: first release, dry runs, every refusal (including a BOM, a broken manifest, non-compiling Lua, a broken updater, a moved file, checks that cannot run), rejected and failed pushes, unpulled `main`, a hand-moved `release` |
 | `e2e` | `release.ps1` releases a temp copy into a bare repo; the simulated computer installs and updates from it |
 | `cobalt` | every Lua file in `manifest.lua` against CC:Tweaked's own compiler (Cobalt), which is stricter than the Lua the other tests use: it refuses a function once more than 200 locals are in scope counting all enclosing functions (190 fails here, 150 warns). The count needs no Java; a real Cobalt compile also runs when a JDK and a CC:Tweaked jar are found locally (`JAVA_HOME`, `COBALT_JAR`, or the PrismLauncher / `.minecraft` mods folders; never downloaded), otherwise it says `SKIP` |
@@ -322,9 +400,10 @@ would otherwise also find `Release`). In that temp repo, run the release with
 `$env:RELEASE_PYTHON` set to `navhud\.venv\Scripts\python.exe` of this repo,
 since the temp copy has no `.venv` of its own.
 
-What is real and what is simulated: the updater, the wool farm, the release
-script, git and the manifest are real. The CC APIs (`fs`, `http`, `os` events
-and timers, `shell.run`, `read`, `textutils`, `load`) are a simulation of
-CC:Tweaked's documented behaviour (`updater/tests/sim/ccsim.lua` lists it);
-the programs themselves are not run (`shell.run` only checks the file exists
-and compiles). Check new behaviour on a real computer too.
+What is real and what is simulated: the updater, the wool farm, the smelter,
+player info, the release script, git and the manifest are real. The CC APIs
+(`fs`, `http`, `os` events and timers, `shell.run`, `read`, `textutils`,
+`load`, scripted `key`/`char` events) are a simulation of CC:Tweaked's
+documented behaviour (`updater/tests/sim/ccsim.lua` lists it); the peripherals
+are stubs. When the updater starts a program, `shell.run` only checks the file
+exists and compiles. Check new behaviour on a real computer too.

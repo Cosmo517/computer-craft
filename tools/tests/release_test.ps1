@@ -80,6 +80,15 @@ try {
     New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dst) | Out-Null
     Copy-Item -LiteralPath (Join-Path $root $f) -Destination $dst
   }
+  # the tests are written for a first release: every program file starts at
+  # version 1 (the repo's own headers may be higher)
+  foreach ($f in $paths) {
+    $full = Join-Path $work $f
+    $t = [IO.File]::ReadAllText($full, $utf8)
+    if ($t -match '^--\s*version:\s*\d+') {
+      [IO.File]::WriteAllText($full, ('-- version: 1' + $t.Substring($t.IndexOf("`n"))), $utf8)
+    }
+  }
   G init -q --bare -b main $remote | Out-Null
   G init -q -b main $work | Out-Null
   G -C $work config user.name 'Release Test' | Out-Null
@@ -251,7 +260,7 @@ try {
   $b2 = @(
     @('program with a hyphen', ($mt -replace '(\n\s*player_info\s*=)', "`n        [`"ar-demo`"] = { files = { `"notify.lua`" } },`$1"), 'bad program ar-demo'),
     @('missing comma', ($mt -replace '(\["notify.lua"\][^\n]*\}),', '$1'), 'not valid Lua'),
-    @('program lists an unknown file', ($mt -replace 'files = \{ "player_info.lua" \}', 'files = { "player_info.lua", "helper.lua" }'), 'player_info: unknown file helper.lua'),
+    @('program lists an unknown file', ($mt -replace '"player_info.lua" \}', '"player_info.lua", "helper.lua" }'), 'player_info: unknown file helper.lua'),
     # N5: a misspelt fill must not silently drop the "fill it in" notice
     @('fill = ture', ($mt -replace 'fill = true', 'fill = ture'), 'unknown name ture'),
     @('fil = true', ($mt -replace 'fill = true', 'fil = true'), 'manifest.lua: configs wool.cfg: unknown field fil'),

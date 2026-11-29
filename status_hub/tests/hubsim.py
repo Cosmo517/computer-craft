@@ -1,4 +1,5 @@
-"""Status hub UI harness: runs the real status_hub.lua against a mock 79x38
+"""Status hub UI harness: runs the real hubapp.lua + hubui.lua (the hub inside
+NavHUD, driven by a small stand-in for NavHUD's main loop) against a mock 79x38
 monitor, modem, fs and clock, with real notify.lua senders.
 
 usage:  python status_hub/tests/hubsim.py                 interactive (type help)

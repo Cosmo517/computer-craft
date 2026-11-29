@@ -17,10 +17,10 @@ expectstate running
 expect "Out of fuel"
 expect "Jam cleared: iron"
 expectbg 1 red
-expect "sources 0/2"
+expect "sources 0/3"
 # the sources keep running; the restarted hub hears them again
 wait 11
-expect "sources 2/2"
+expect "sources 3/3"
 expectnot "STALE"
 # unacked first: the acked condition is second
 expectrow 6 "ACK"
@@ -41,9 +41,9 @@ wait 30
 start
 expect "STALE"
 wait 40
-expectnot "smelter offline"
+expectnot "smelter          offline"
 wait 6
-expect "smelter offline"
+expect "smelter          offline"
 
 # an unreadable hub_state is moved to hub_state.bad and the hub starts empty
 stop
@@ -51,7 +51,9 @@ corrupt hub_state
 start
 expectstate running
 expectfile hub_state.bad
-expect "No sources heard"
+# A5: the lost state is raised (and the old records are gone)
+expect "Unreadable file: hub_state"
+expectnot " T "
 expectterm "unreadable"
 
 # a failed write shows DISK and retries

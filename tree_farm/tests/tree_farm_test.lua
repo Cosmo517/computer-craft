@@ -1705,6 +1705,9 @@ if want("C37") then
         local r = s:boot({ untilFn = untilWaiting, maxTime = 600 })
         local backs = s:countCmds(function(e) return e.name == "back" and e.ok end)
         check("C37 inconsistent readings: message", s:saw("GPS readings inconsistent") ~= nil)
+        local g = everRaised(s, "gps", "warn")
+        check("C37 inconsistent readings: alert title fits the goggles ('GPS inconsistent')", g and g.title == "GPS inconsistent",
+            g and g.title)
         check("C37 inconsistent readings: reversed", backs >= 1, backs)
         check("C37 inconsistent readings: recovery restarts and gets in", r == "until", report(s))
         clean(s, "C37 inconsistent")
@@ -1983,6 +1986,90 @@ if want("P9") then
         local r2 = f:boot({ untilFn = untilPhase("wait_plant") })
         check("P9 normal felling: stops at leaves above the trunk", r2 == "until" and f:getF(1, 1, 3) == LEAVES
             and f:getF(1, 1, 4) == LOG)
+    end
+end
+
+-- "Out of saplings" (merged-hud-alerts.md 3.4): raised when planting is skipped
+-- or runs short; harvested saplings alone never clear it; a top-up from the
+-- left chest (16+ in slots 2 and 3) or a full planting route does.
+if want("C38") then
+    local function phaseAfter(s, ph, from) return phaseSeen(s, ph, from) end
+    do
+        local s = farm({ state = { phase = "plant" }, saplings = 0 })
+        local r = s:boot({ untilFn = function(x) return phaseSeen(x, "wait_harvest") and x.time > 20 end })
+        local c = everRaised(s, "saplings", "warn")
+        check("C38 no saplings: 'Out of saplings' warn", r == "until" and c and c.title == "Out of saplings"
+            and c.detail == "Put oak saplings in the left chest.", c and c.detail)
+        local _, st = hubReplay(s)
+        check("C38 no saplings: open on the hub", st.saplings and st.saplings.opened and not st.saplings.cleared)
+    end
+    do -- run short after the one restock (X.SHORT)
+        local s = farm({ state = { phase = "plant" }, saplings = 3 })
+        s.onCommand = function(sim, e)
+            if e.name == "place" and not sim.restocked then
+                sim.restocked = true
+                sim:chestPut(sim:chestF(-1, 0), 5, SAP, 1) -- the restock brings too few
+            end
+        end
+        local r = s:boot({ untilFn = function(x) return phaseSeen(x, "wait_harvest") and x.time > 20 end })
+        check("C38 ran short: raised", r == "until" and everRaised(s, "saplings", "warn") ~= nil, report(s))
+    end
+    do -- only harvested saplings: stays raised
+        local s = farm({ state = { phase = "plant" }, saplings = 0, trees = REBOOT_TREES })
+        s.onCommand = function(sim)
+            if phaseSeen(sim, "harvest") and not sim.given then
+                sim.given = true
+                sim:give(6, SAP, 40) -- as if dropped by leaves during the harvest
+            end
+        end
+        local r = s:boot({ untilFn = function(x)
+            local h = phaseSeen(x, "harvest")
+            local w = h and phaseAfter(x, "wait_plant", h)
+            if w and not x.seenWait then x.seenWait = x.time end
+            return x.seenWait and x.time > x.seenWait + 15
+        end })
+        local held = s:countT(SAP, 2, 3)
+        check("C38 harvested saplings only: still raised at the next countdown", r == "until" and held >= 16
+            and lastCond(s, "saplings") ~= nil, "held=" .. tostring(held) .. " " .. report(s))
+    end
+    do -- a top-up from the left chest clears it at the next home visit
+        local s = farm({ state = { phase = "plant" }, saplings = 0, trees = REBOOT_TREES })
+        s.onCommand = function(sim)
+            if phaseSeen(sim, "wait_harvest") and not sim.stocked then
+                sim.stocked = true
+                sim:chestPut(sim:chestF(-1, 0), 1, SAP, 64)
+            end
+        end
+        local r = s:boot({ untilFn = function(x)
+            local h = phaseSeen(x, "harvest")
+            if h and not x.tHarvest then x.tHarvest = x.time end
+            return x.tHarvest and x.time > x.tHarvest + 20
+        end })
+        local _, st = hubReplay(s)
+        local planted = phaseSeen(s, "plant", (phaseSeen(s, "harvest") or 0) + 1)
+        check("C38 restocked: cleared by the top-up, before any planting", r == "until" and st.saplings
+            and st.saplings.opened and st.saplings.cleared and not planted, report(s))
+    end
+    do -- a full planting route clears it
+        local s = farm({ state = { phase = "plant" }, saplings = 0 })
+        s.onCommand = function(sim, e)
+            -- 64 saplings arrive only in slot 4 as if harvested: put them there, not in the chest
+            if phaseSeen(sim, "wait_harvest") and not sim.given then
+                sim.given = true
+                sim:give(4, SAP, 64)
+            end
+        end
+        local r = s:boot({ untilFn = function(x)
+            local p = phaseSeen(x, "plant", (phaseSeen(x, "harvest") or math.huge) + 1)
+            local w = p and phaseSeen(x, "wait_harvest", p + 1)
+            if w and not x.tDone then x.tDone = x.time end
+            return x.tDone and x.time > x.tDone + 20
+        end })
+        local _, st = hubReplay(s)
+        local planted = 0
+        for _, c in ipairs(treeSquares(s)) do if s:getF(c[1], c[2], 0) == SAP then planted = planted + 1 end end
+        check("C38 full planting: every square planted, then cleared", r == "until" and planted == #treeSquares(s)
+            and st.saplings and st.saplings.opened and st.saplings.cleared, report(s) .. " planted=" .. planted)
     end
 end
 

@@ -11,7 +11,7 @@
 --   fs     open r/rb/w/wb/a/ab, exists, isDir, delete (recursive, no error if
 --          missing), move/copy (error if the target exists), makeDir, list,
 --          getSize, getFreeSpace (capacity minus files, each file or folder
---          counting at least 500 bytes, like CC), combine, getName.
+--          counting at least 500 bytes, like CC), combine, getName, getDir.
 --          fs.open for writing creates missing parent folders and empties the
 --          file at once; every write lands immediately (so a power cut leaves
 --          what was written so far). Writing past the capacity raises
@@ -66,6 +66,7 @@ function Sim.new(opts)
     c.time, c.seq, c.queue, c.timerId = 0, 0, {}, 0
     c.mutations, c.boots = 0, 0
     c.line = nil
+    c.hooks = {}
     return c
 end
 
@@ -116,7 +117,24 @@ function Sim:newline()
     if #l > WIDTH then self.wide[#self.wide + 1] = l end
     self.out[#self.out + 1] = l
     self.line = nil
+    for _, h in ipairs(self.hooks) do
+        if not h.done and l:find(h.text, 1, true) then
+            h.done = true
+            for _, ev in ipairs(h.events) do self:push(h.delay, ev) end
+        end
+    end
 end
+
+-- Scripted keyboard: when a printed line contains `text` (the first time),
+-- queue the events `delay` seconds later, e.g.
+--   c:onText("Skipping in", 1, { "key", Sim.keys.enter })
+--   c:onText("Press a key", 0, { "key", Sim.keys.n }, { "char", "n" })  (like a real key press)
+function Sim:onText(text, delay, ...)
+    self.hooks[#self.hooks + 1] = { text = text, delay = delay or 0, events = { ... } }
+end
+
+-- key codes as CC:Tweaked's keys API (GLFW numbering)
+Sim.keys = { enter = 257, numPadEnter = 335, n = 78, y = 89, space = 32 }
 
 ------------------------------------------------------------------
 -- power
@@ -169,6 +187,12 @@ function Sim:makeEnv()
     local fs = {}
     function fs.combine(a, b) return norm(a .. "/" .. b) end
     function fs.getName(p) p = norm(p); return p:match("[^/]*$") end
+    -- as CC: the parent path, "" for a top-level name, ".." for ""
+    function fs.getDir(p)
+        p = norm(p)
+        if p == "" then return ".." end
+        return parent(p)
+    end
     function fs.exists(p) c:alive(); p = norm(p); return c.files[p] ~= nil or c.dirs[p] == true end
     function fs.isDir(p) c:alive(); return c.dirs[norm(p)] == true end
     function fs.getSize(p)
@@ -507,6 +531,9 @@ function Sim:makeEnv()
     end
     env.string, env.table, env.math, env.coroutine = string, table, math, coroutine
     env._G = env
+    local keys = {}
+    for k, v in pairs(Sim.keys) do keys[k] = v end
+    env.keys = keys
     env.colors = setmetatable({}, { __index = function() return 1 end })
     env.colours = env.colors
     setmetatable(env, {

@@ -66,27 +66,41 @@ Spec: `docs/features/tree-farm-oak.md`.
 4. Slot 1: **64 oak logs** (its fuel). Slots 2 and 3: oak saplings or empty.
    Slots 4 to 16: empty.
 5. Put saplings in the left chest.
-6. For alerts, create `basehub.cfg` (below).
-7. Install the updater (main README), choose `tree_farm` and answer the setup
-   questions: number of strips, strip length (saplings in a row, not counting
-   the end paths), then confirm the home position and facing it measured.
+6. Install the updater (main README), choose `tree_farm`. If there is no
+   `basehub.cfg`, it offers to set up alerts: press Enter and type the same
+   channel and key as on every other computer (section 4), or wait 20 s to
+   skip (it asks again at the next boot; N never asks again).
+7. Answer the farm's setup questions: number of strips, strip length
+   (saplings in a row, not counting the end paths), then confirm the home
+   position and facing it measured.
 
 `tree_farm setup` forgets the farm and asks again (after moving the farm or
 the home block, or changing its size).
 
 ## 4. Status hub alerts (optional; the farm runs without them)
 
-- The hub computer (`status_hub/README.md`) needs an **ender or wireless modem
-  directly on one of its sides** and must stay loaded. A hub with only a wired
-  modem cannot hear the turtle. Wireless works only within range.
+- The hub (the NavHUD computer, `status_hub/README.md`) needs an **ender or
+  wireless modem directly on one of its sides** and must stay loaded. A hub
+  with only a wired modem cannot hear the turtle. Wireless works only within
+  range.
 - The turtle uses its equipped ender modem; nothing else to attach.
-- On the turtle, `edit basehub.cfg` and write the same line as on the hub, for
-  example `{ channel = 4210, key = "change-me" }`. A missing file means channel
-  4210 and an empty key. A key that differs from the hub's is silently ignored
-  by the hub.
-- Alerts: Turtle blocked, the four chest problems, No GPS fix / GPS readings
-  inconsistent, Out of fuel, Turtle outside farm (critical). After Q, Ctrl+T or
-  any stop the hub shows `tree_farm offline` after about 45 s; that is expected.
+- `basehub.cfg` holds the channel and key; use the same on every computer.
+  The updater offers to create it at boot (step 6). To change it: stop the farm
+  (Ctrl+T), run `startup basehub` (Enter keeps a value, `-` empties the key),
+  then reboot. By hand: `edit basehub.cfg`, for example
+  `{ channel = 4210, key = "change-me" }`. A missing file means channel 4210
+  and an empty key. A key that differs from the hub's is refused by the hub,
+  which shows a "wrong key" warning naming this turtle's computer id.
+- Alerts: Turtle blocked, the four chest problems, No GPS fix / GPS
+  inconsistent, Out of fuel, Out of saplings (warning), Turtle outside farm
+  (critical). After Q, Ctrl+T or any stop the hub shows `tree_farm: offline`
+  after about 45 s; that is expected.
+- **Out of saplings** is raised when a planting phase is skipped for lack of
+  saplings, or runs short after its one restock. Saplings from harvesting do
+  not clear it. It clears when a home visit takes saplings **from the left
+  chest** and slots 2 and 3 then hold at least 16, or when a planting pass
+  finishes without running short. Restocking the chest during a countdown
+  clears it at the next home visit, not at once.
 
 ## 5. Running it
 

@@ -1,4 +1,4 @@
--- version: 1
+-- version: 2
 -- Player Info utility. Requires Advanced Peripherals (chat box + player detector).
 
 -- Settings: player_info.cfg (optional; a missing file means these defaults).
@@ -55,9 +55,20 @@ local function loadSettings()
     return cfg
 end
 
+-- Base alerts to the status hub (works without notify.lua or a modem).
+-- Never sends marks, positions, whispers or command replies.
+local okNotify, notify = pcall(require, "notify")
+if not okNotify then
+    notify = setmetatable({ loop = function() while true do sleep(3600) end end },
+        { __index = function() return function() end end })
+end
+notify.setup("players")
+local DEVICE_HOLD = 30 -- seconds without a device before "device missing"
+
 local settings, settingsProblem = loadSettings()
 if not settings then
     for _, line in ipairs(settingsProblem) do print(line) end
+    notify.crit("Player Info stopped", settingsProblem[1] .. " " .. settingsProblem[2])
     return
 end
 
@@ -108,12 +119,14 @@ local function findPeripheral(kind)
 end
 
 local chatbox, detector
+local waitingSince = os.clock()
 while true do
     local cb, cbHow, cbLines = findPeripheral(KINDS[1])
     local pd, pdHow, pdLines = findPeripheral(KINDS[2])
     local stop = (cbHow == "stop" and cbLines) or (pdHow == "stop" and pdLines)
     if stop then
         for _, line in ipairs(stop) do print(line) end
+        notify.crit("Player Info stopped", table.concat(stop, " "))
         return
     end
     if cb and pd then
@@ -122,15 +135,24 @@ while true do
     end
     for _, line in ipairs(cbLines or pdLines) do print(line) end
     print("Waiting for it (Ctrl+T to stop).")
+    local timer = os.startTimer(5) -- keeps notify's heartbeat going while waiting
     while true do -- until something is attached
-        local ev = os.pullEventRaw()
+        local ev, id = os.pullEventRaw()
         if ev == "terminate" then
             print("player_info stopped.")
             return
         end
         if ev == "peripheral" then break end
+        if ev == "timer" and id == timer then
+            if os.clock() - waitingSince >= DEVICE_HOLD then
+                notify.raise("devices", "warn", "Device missing", table.concat(cbLines or pdLines, " "))
+            end
+            notify.tick()
+            timer = os.startTimer(5)
+        end
     end
 end
+notify.clear("devices")
 
 -- Chat settings, as Advanced Peripherals takes them (nil = its default)
 local chat_prefix = settings.chatPrefix
@@ -357,6 +379,7 @@ local function playerJoining()
         local event, username, dimension = os.pullEvent("playerJoin")
         local stripped_dimension = get_dimension(dimension)
         sendMessage("Player " .. username .. " joined the server in the dimension " .. stripped_dimension)
+        notify.info(tostring(username) .. " joined", "in " .. tostring(stripped_dimension))
         update_last_online(username)
         start_session(username)
         save(player_data_file, player_data)
@@ -368,6 +391,7 @@ local function playerLeaving()
         local event, username, dimension = os.pullEvent("playerLeave")
         local stripped_dimension = get_dimension(dimension)
         sendMessage("Player " .. username .. " left the server in the dimension " .. stripped_dimension)
+        notify.info(tostring(username) .. " left", "from " .. tostring(stripped_dimension))
         update_last_online(username)
         end_session(username)
         save(player_data_file, player_data)
@@ -947,4 +971,14 @@ local function trackPlayer()
 end
 
 
-parallel.waitForAny(playerJoining, playerLeaving, listenChat, trackPlayer)
+-- Ctrl+T: a normal exit (the updater does not restart it). Any other error
+-- is reported, then raised again.
+local okRun, runErr = pcall(parallel.waitForAny, playerJoining, playerLeaving, listenChat, trackPlayer, notify.loop)
+if not okRun then
+    if tostring(runErr):find("Terminated", 1, true) then
+        print("player_info stopped.")
+        return
+    end
+    notify.crit("Player Info crashed", tostring(runErr))
+    error(runErr, 0)
+end
