@@ -5,6 +5,9 @@ usage:  python tree_farm/tests/run.py               (all criteria, LuaJIT and Lu
         python tree_farm/tests/run.py --quick       (LuaJIT only)
         python tree_farm/tests/run.py C9 C13        (only those criteria)
 
+Test files: tree_farm_test.lua (oak, docs/features/tree-farm-oak.md, C/P ids)
+and spruce_test.lua (docs/features/tree-farm-spruce.md, S ids).
+
 * The Lua code runs under LuaJIT and plain Lua 5.1 (lupa). Without lupa in
   this Python, it re-runs itself with navhud/.venv (create that once with
   python navhud/tests/run_all.py, or pip install lupa).
@@ -30,7 +33,10 @@ def ensure_lupa():
     sys.exit(subprocess.call([VPY, os.path.abspath(__file__)] + sys.argv[1:]))
 
 
-def child(engine, only):
+FILES = [("tree_farm", "tree_farm_test.lua"), ("spruce", "spruce_test.lua")]
+
+
+def child(engine, only, test):
     if engine == "luajit":
         import lupa.luajit21 as lupa
     else:
@@ -40,7 +46,7 @@ def child(engine, only):
     g.ROOT = ROOT.replace("\\", "/")
     g.ONLY = only
     g.ENGINE = engine
-    lua.execute('dofile(ROOT .. "/tree_farm/tests/tree_farm_test.lua")')
+    lua.execute('dofile(ROOT .. "/tree_farm/tests/" .. ...)', test)
 
 
 def judge(code, out):
@@ -59,20 +65,20 @@ def judge(code, out):
 
 
 def main():
-    if len(sys.argv) >= 3 and sys.argv[1] == "--child":
-        child(sys.argv[2], sys.argv[3] if len(sys.argv) > 3 else "")
+    if len(sys.argv) >= 5 and sys.argv[1] == "--child":
+        child(sys.argv[2], sys.argv[3], sys.argv[4])
         return
     ensure_lupa()
     verbose = "-v" in sys.argv[1:]
     quick = "--quick" in sys.argv[1:]
     only = ",".join(a for a in sys.argv[1:] if not a.startswith("-"))
     failed = []
-    for engine in ["luajit"] + ([] if quick else ["lua51"]):
-        p = subprocess.run([sys.executable, "-I", os.path.abspath(__file__), "--child", engine, only],
+    for engine, (name, test) in [(e, f) for f in FILES for e in ["luajit"] + ([] if quick else ["lua51"])]:
+        p = subprocess.run([sys.executable, "-I", os.path.abspath(__file__), "--child", engine, only, test],
                            capture_output=True, text=True, encoding="utf-8", errors="replace")
         out = p.stdout + p.stderr
         ok, summ, bad = judge(p.returncode, out)
-        label = "tree_farm" + ("" if engine == "luajit" else " (lua5.1)")
+        label = name + ("" if engine == "luajit" else " (lua5.1)")
         print("%-4s %-20s %s" % ("ok" if ok else "FAIL", label, summ))
         if verbose:
             print(out)

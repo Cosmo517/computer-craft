@@ -202,7 +202,7 @@ end
 if want("C2") then
     for _, f in ipairs(S.FACINGS) do
         local name = "C2 facing " .. f
-        local s = setupFarm({ facing = f, N = 1, L = 2, home = { -40, 70, 33 }, inputs = { "1", "2", "y" } })
+        local s = setupFarm({ facing = f, N = 1, L = 2, home = { -40, 70, 33 }, inputs = { "", "1", "2", "y" } })
         local at
         s.beforeCommand = function(sim)
             if not at and sim.disk:get("tree_farm_setup") then
@@ -231,7 +231,7 @@ if want("C3") then
     -- a chest missing / swapped for air
     for _, c in ipairs({ { -1, 0, "no chest on my left" }, { 0, -1, "no chest behind me" } }) do
         local name = "C3 " .. c[3]
-        local s = setupFarm({ inputs = { "", "" } })
+        local s = setupFarm({ inputs = { "", "", "" } })
         s:setF(c[1], c[2], 0, nil)
         local r = s:boot({ untilFn = waitInput, maxTime = 600 })
         check(name .. ": waits for the user", r == "until", report(s))
@@ -240,7 +240,7 @@ if want("C3") then
         check(name .. ": no move", s:countCmds(function(e) return e.name == "forward" or e.name == "back" end) == 0)
         -- fixed: press Enter, continues
         s:setF(c[1], c[2], 0, "minecraft:chest")
-        s.inputs = { "", "", "y" }
+        s.inputs = { "", "", "", "y" }
         r = s:boot({ untilFn = function(x) return x.disk:get("tree_farm_setup") ~= nil end, maxTime = 600 })
         check(name .. ": after fixing it, a new start sets up", r == "until", report(s))
         clean(s, name)
@@ -248,7 +248,7 @@ if want("C3") then
     -- GPS inconsistent
     do
         local name = "C3 GPS inconsistent"
-        local s = setupFarm({ inputs = { "", "" } })
+        local s = setupFarm({ inputs = { "", "", "" } })
         s.gps.hook = function(sim, x, y, z)
             local u, v = sim:turtleFarm()
             if u == 0 and v == 1 then return x + 2, y, z end
@@ -265,7 +265,7 @@ if want("C3") then
     -- bad numbers re-asked
     do
         local name = "C3 bad numbers"
-        local s = setupFarm({ inputs = { "abc", "99", "0", "1", "65", "2.5", "3", "y" } })
+        local s = setupFarm({ inputs = { "", "abc", "99", "0", "1", "65", "2.5", "3", "y" } })
         local r = s:boot({ untilFn = function(x) return x.disk:get("tree_farm_setup") ~= nil end, maxTime = 600 })
         local st = s:readTable("tree_farm_setup")
         check(name .. ": re-asked until valid", r == "until" and st and st.strips == 1 and st.length == 3, report(s))
@@ -276,7 +276,7 @@ if want("C3") then
     -- answering n restarts the questions
     do
         local name = "C3 answer n"
-        local s = setupFarm({ inputs = { "1", "1", "n", "2", "2", "y" } })
+        local s = setupFarm({ inputs = { "", "1", "1", "n", "", "2", "2", "y" } })
         local r = s:boot({ untilFn = function(x) return x.disk:get("tree_farm_setup") ~= nil end, maxTime = 600 })
         local st = s:readTable("tree_farm_setup")
         check(name .. ": setup asked again", r == "until" and st and st.strips == 2 and st.length == 2, report(s))
@@ -669,7 +669,7 @@ if want("C14") then
     local s = setupFarm({ fuel = 0, inputs = { "", "", "y" }, N = 2, L = 3, ceiling = 14,
         trees = { { 1, 1, 12 }, { 2, 2, 12 }, { 4, 3, 12 }, { 5, 1, 12 } } })
     s.disk.files["tree_farm.cfg"] = nil
-    s.inputs = { "2", "3", "y" }
+    s.inputs = { "", "2", "3", "y" }
     local firstDrop
     s.beforeCommand = function(sim, e)
         if not firstDrop and e.name == "drop" and e.u == 0 and e.v == 0 and e.hd == 2 then
@@ -688,7 +688,7 @@ end
 
 if want("C15") then
     do
-        local s = setupFarm({ fuel = 0, inputs = { "", "", "y" }, N = 4, L = 14 })
+        local s = setupFarm({ fuel = 0, inputs = { "", "", "", "y" }, N = 4, L = 14 })
         local r = s:boot({ untilFn = untilPhase("wait_plant") })
         local has114 = false
         for _, n in ipairs(s.trips) do if n == 114 then has114 = true end end
@@ -1788,13 +1788,13 @@ end
 
 if want("P4") then
     -- Minor 2: setup on the wrong block / facing
-    local s = setupFarm({ inputs = { "", "" } })
+    local s = setupFarm({ inputs = { "", "", "" } })
     s:placeTurtle(0, 0, 0, 2)
     s:boot({ untilFn = function(x) return x.waitingForInput and #x.inputs == 0 end, maxTime = 600 })
     check("P4 setup facing the wrong way: says to check home block and facing",
         s:output():find("home block, facing into the farm", 1, true) ~= nil, s:output():sub(-300))
     -- Ctrl+T during setup is a clean stop
-    local s2 = setupFarm({ inputs = { "", "" } })
+    local s2 = setupFarm({ inputs = { "", "", "" } })
     s2.beforeCommand = function(sim, e) if e.name == "turnRight" and not sim.t then sim.t = true; sim:push(0.01, { "terminate", n = 1 }) end end
     local r = s2:boot({ maxTime = 600 })
     check("P4 Ctrl+T during setup: stops normally, nothing saved", r == "ok" and s2.disk:get("tree_farm_setup") == nil, report(s2))
@@ -1863,7 +1863,7 @@ if want("P7") then
         check("P7 no modem: says so", flat(s):find("modem", 1, true) ~= nil, flat(s))
     end
     do
-        local s = setupFarm({ inputs = { "", "" } })
+        local s = setupFarm({ inputs = { "", "", "" } })
         s.gps.up = false
         s:boot({ maxTime = 25 })
         check("P7 setup with GPS down: counts down", flat(s):find("Retrying in 1%ds") ~= nil or flat(s):find("Retrying in %ds") ~= nil,

@@ -175,6 +175,7 @@ What each program sends (the hub merges repeats; nothing is sent on Ctrl+T):
 | `wool_farm` (`wool`) | Not configured, Waiting for chests (after 30 s), Out of shears, Shears low, Wool storage full, No space for wool, Wool <action> failed, Wool save failed, Rebalance failed, Shear refill failed, Failed to start, Crashed |
 | `player_info` (`players`) | Player Info stopped (bad config), Device missing (after 30 s), `<name>` joined / left (History only), Player Info crashed |
 | `tree_farm` | Turtle blocked, chest problems, No GPS fix, GPS inconsistent, Out of fuel, Out of saplings, Turtle outside farm: see `tree_farm/README.md` |
+| `spruce_farm` | the same, from a `tree_farm` turtle set up as a spruce farm: see `tree_farm/README.md` section 7 |
 | `navhud` | its own alerts: `status_hub/README.md` |
 
 Wool shears: after restocking, "Out of shears" can take about 1 min to change

@@ -1,10 +1,16 @@
 -- version: 1
--- tree_farm.lua: oak tree farm turtle. Harvests and replants a farm of
--- 2-wide strips between path columns, from a home block with a log chest
--- behind it and a chest on its left. Spec: docs/features/tree-farm-oak.md.
+-- tree_farm.lua: oak or small spruce tree farm turtle. Harvests and replants
+-- a farm of 2-wide strips between path columns, from a home block with a log
+-- chest behind it and a chest on its left. Specs: docs/features/tree-farm-oak.md,
+-- docs/features/tree-farm-spruce.md.
 --
 --   tree_farm          run (the first run asks the setup questions)
 --   tree_farm setup    forget the farm and turtle home, and ask again
+--
+-- Species: the farm type asked at setup (1 oak, 2 spruce; the default is the
+-- kind of sapling held, else the old species on a rerun, else oak), saved as
+-- species = "spruce" in tree_farm_setup (no field = oak). It digs, burns and plants only its own species. Spruce
+-- never plants the squares u % 3 == 2, v even (no 2x2 of saplings).
 --
 -- Files: tree_farm.cfg (delays, read at every start), tree_farm_setup
 -- (written by setup), tree_farm_state (+ .tmp, runtime state), basehub.cfg
@@ -30,11 +36,18 @@ notify.setup("tree_farm")
 local K = {}
 K.VERSION = 1
 
--- Species table. v1 has only oak; every item and dig check reads SP.
+-- Species table; every item and dig check reads SP (set by G.setSpecies before
+-- anything digs, burns or plants). word: in messages; skip: has never-planted
+-- squares; source: hub source name; fuelHint: added to the setup fuel message.
 local SPECIES = {
-    oak = { sapling = "minecraft:oak_sapling", log = "minecraft:oak_log", leaves = "minecraft:oak_leaves" },
+    oak = { name = "oak", num = 1, farm = "Oak farm", sapling = "minecraft:oak_sapling", log = "minecraft:oak_log", leaves = "minecraft:oak_leaves",
+            word = "oak", title = "Tree farm", source = "tree_farm", skip = false, fuelHint = "" },
+    spruce = { name = "spruce", num = 2, farm = "Spruce farm", sapling = "minecraft:spruce_sapling", log = "minecraft:spruce_log",
+            leaves = "minecraft:spruce_leaves", word = "spruce", title = "Spruce farm", source = "spruce_farm", skip = true,
+            fuelHint = " Only oak logs? Ctrl+T, put 64 in slot 1, run: refuel 64" },
 }
 local SP = SPECIES.oak
+K.TYPES = { "oak", "spruce" } -- setup's farm type numbers (SPECIES[...].num)
 
 -- Constants (not configurable) ------------------------------------------------
 K.MAX_CLIMB          = 16   -- highest the turtle climbs
@@ -98,6 +111,23 @@ local raisedConds = {}
 local noPlant = {}          -- squares that could not be planted this run
 local progErrText
 G.returnMax, G.lowMark, G.departMin, G.fuelTarget, G.routeMoves = 0, 0, 0, 0, 0
+G.source = "tree_farm"      -- hub source name in use (notify.setup above)
+G.keepSpecies = nil         -- tree_farm setup: the old setup's species, if not oak (memory only)
+
+-- Sets the species and what depends on it: the no-saplings text and the hub
+-- source name (notify.setup only when it changes, so oak never calls it again).
+function G.setSpecies(name)
+    SP = SPECIES[name or "oak"]
+    K.NO_SAPLINGS = "Put " .. SP.word .. " saplings in the left chest."
+    if SP.source ~= G.source then
+        G.source = SP.source
+        notify.setup(G.source)
+    end
+end
+
+-- Spruce only: the right-hand square of every second row of each strip is never
+-- planted (no 2x2 of saplings). (u, v) is a tree square.
+function G.unplanted(u, v) return SP.skip and u % 3 == 2 and v % 2 == 0 end
 
 -- Screen -------------------------------------------------------------------------
 K.TW = 39
@@ -143,7 +173,7 @@ end
 local function draw()
     if not state then return end
     local phase = string.upper(state.phase or "")
-    local title = "Tree farm v" .. K.VERSION
+    local title = SP.title .. " v" .. K.VERSION
     drawLine(1, title .. string.rep(" ", math.max(1, K.TW - #title - #phase)) .. phase)
     local p = ("Pos u=%d v=%d h=%d"):format(pos.u, pos.v, pos.h)
     if not posKnown then p = "Pos unknown (waiting for GPS)"
@@ -239,7 +269,10 @@ function F.validSetup(s)
     return type(s) == "table" and s.version == 1 and type(s.home) == "table"
         and F.isInt(s.home[1], -3e7, 3e7) and F.isInt(s.home[2], -4096, 4096) and F.isInt(s.home[3], -3e7, 3e7)
         and facingIndex(s.facing) ~= nil and F.isInt(s.strips, 1, 16) and F.isInt(s.length, 1, 64)
+        and (s.species == nil or F.knownSpecies(s.species))
 end
+
+function F.knownSpecies(x) return type(x) == "string" and SPECIES[x] ~= nil end
 
 K.PHASES = { harvest = true, wait_plant = true, plant = true, wait_harvest = true }
 
@@ -410,7 +443,7 @@ end
 function I.fuel() return turtle.getFuelLevel() end
 function I.unlimited() return turtle.getFuelLevel() == "unlimited" end
 
--- Burns oak logs one at a time from the slots in order until the tank holds target.
+-- Burns own-species logs one at a time from the slots in order until the tank holds target.
 function I.burnTo(target, slots)
     for _, s in ipairs(slots) do
         while I.fuel() < target and I.nameAt(s) == SP.log do
@@ -437,8 +470,8 @@ local function ensureMoveFuel(need)
     local mark = math.max(G.lowMark, need)
     if I.fuel() < mark then I.burnTo(mark, K.ALL_SLOTS) end
     while I.fuel() < need do
-        raise("fuel", "warn", "Out of fuel", "At " .. where() .. ". Put oak logs in slot 1.")
-        waitRetry("Out of fuel: put oak logs in slot 1. Retrying in %ds", 5, "fuel")
+        raise("fuel", "warn", "Out of fuel", "At " .. where() .. ". Put " .. SP.word .. " logs in slot 1.")
+        waitRetry("Out of fuel: put " .. SP.word .. " logs in slot 1. Retrying in %ds", 5, "fuel")
         I.burnTo(math.max(mark, need), K.ALL_SLOTS)
     end
     clearCond("fuel")
@@ -539,7 +572,7 @@ end
 
 local function diggable(name) return name == SP.log or name == SP.leaves end
 
--- The only dig: inspect first, dig only oak logs and leaves, slot 4 selected.
+-- The only dig: inspect first, dig only own-species logs and leaves, slot 4 selected.
 local function dig(dir)
     local name = look(dir)
     if not diggable(name) then return false, "not allowed" end
@@ -654,13 +687,13 @@ end
 local function goHome() goTo(0, 0) end
 
 -- Felling --------------------------------------------------------------------------
--- Climb the trunk (only oak logs), then back to h = 0. mode:
---   nil      felling: only through oak logs
---   "once"   recovery: the first time the block above is air or oak leaves,
+-- Climb the trunk (only own-species logs), then back to h = 0. mode:
+--   nil      felling: only through own-species logs
+--   "once"   recovery: the first time the block above is air or own leaves,
 --            move up one (digging the leaves) and look again (a reboot
 --            between "dig up" and "move up"; leaves may have grown into the gap)
 --   "tree"   the saved tree square of an interrupted fell: also climb through
---            air and oak leaves until a log is found (the turtle was broken and
+--            air and own leaves until a log is found (the turtle was broken and
 --            replaced while high in the trunk, leaving a gap of any height that
 --            leaves may have grown into), then as "once".
 -- Recovery climbs stop at anything else (cobblestone ceiling, bee nest...) or
@@ -817,7 +850,7 @@ local function topUp()
         needChest(K.LEFT_MISSING)
         I.sel(e)
         if not turtle.suck() then
-            if I.countItem(SP.sapling) == 0 then topUpNote = "Put oak saplings in the left chest." end
+            if I.countItem(SP.sapling) == 0 then topUpNote = K.NO_SAPLINGS end
             return
         end
         local got = I.nameAt(e)
@@ -920,7 +953,7 @@ local function inwardDir()
 end
 
 -- One forward move while outside (no blocked rule): only into air, after
--- digging oak leaves or logs. Takes a fix after the move.
+-- digging own-species leaves or logs. Takes a fix after the move.
 local function outsideForward(tu, tv)
     local n = look("f")
     if diggable(n) then dig("f"); n = look("f") end
@@ -1278,6 +1311,12 @@ end
 
 local function plantSquare(tu, tv)
     local name = look("f")
+    if G.unplanted(tu, tv) then
+        -- never planted: air, leaves (not dug) and a stray log are left; a stray
+        -- sapling or anything else is skipped (counted and shown)
+        if name ~= nil and name ~= SP.leaves and name ~= SP.log then skip(tu, tv, name) end
+        return
+    end
     if name == SP.leaves then
         dig("f")
         name = look("f")
@@ -1345,7 +1384,7 @@ local function runRoute(kind)
     elseif e == X.STOPRUN then why = "stop"
     elseif e == X.SHORT then
         why = "done"
-        setStatus("Saplings ran out again: the rest is left for the next cycle. Put oak saplings in the left chest.")
+        setStatus("Saplings ran out again: the rest is left for the next cycle. " .. K.NO_SAPLINGS)
         raise("saplings", "warn", "Out of saplings", K.NO_SAPLINGS)
     else error(e, 0) end
     if why ~= "stop" then
@@ -1385,8 +1424,8 @@ local function departFuel()
         I.burnTo(G.departMin, K.COLLECTED_THEN_1)
         if I.fuel() >= G.departMin then break end
         raise("fuel", "warn", "Out of fuel", "Low fuel at home: " .. I.fuel() .. " of " .. G.departMin
-            .. " needed for a run. Put oak logs in slot 1.")
-        waitRetry("Low fuel: put oak logs in slot 1. Retrying in %ds", K.HOME_RETRY, "fuel")
+            .. " needed for a run. Put " .. SP.word .. " logs in slot 1.")
+        waitRetry("Low fuel: put " .. SP.word .. " logs in slot 1. Retrying in %ds", K.HOME_RETRY, "fuel")
     end
     clearCond("fuel")
 end
@@ -1506,6 +1545,15 @@ local function ask(prompt, lo, hi, default)
     end
 end
 
+-- Species whose saplings the turtle holds (any slot), in farm type order.
+function I.heldSpecies()
+    local r = {}
+    for _, n in ipairs(K.TYPES) do
+        if I.countItem(SPECIES[n].sapling) > 0 then r[#r + 1] = n end
+    end
+    return r
+end
+
 local function pressEnter(msg)
     print(msg)
     write("Press Enter when done. ")
@@ -1539,6 +1587,11 @@ local function runSetup()
         end
     end
     while true do
+        -- 1b. farm type (each pass). Default: the one kind of sapling held, else the
+        -- remembered species of a rerun, else oak. A set-up turtle is never asked.
+        local held = I.heldSpecies()
+        local def = (#held == 1 and held[1]) or G.keepSpecies or "oak"
+        G.setSpecies(K.TYPES[ask("Farm type (1 oak, 2 spruce)", 1, #K.TYPES, SPECIES[def].num)])
         -- 2. size
         local strips = ask("Number of strips (1-16)", 1, 16, 4)
         local length = ask("Strip length, saplings in a row, not counting end paths (1-64)", 1, 64, 14)
@@ -1561,7 +1614,7 @@ local function runSetup()
         -- 4. fuel
         while not I.unlimited() and I.fuel() < 2 do
             I.burnTo(2, K.ALL_SLOTS)
-            if I.fuel() < 2 then pressEnter("I need fuel: put oak logs in slot 1.") end
+            if I.fuel() < 2 then pressEnter("I need fuel: put " .. SP.word .. " logs in slot 1." .. SP.fuelHint) end
         end
         -- 5. facing from two GPS fixes
         local facing, p0
@@ -1591,10 +1644,19 @@ local function runSetup()
         end
         -- 6. confirm
         print(("Home %d %d %d, facing %s."):format(p0.x, p0.y, p0.z, facing))
+        held = I.heldSpecies() -- again: the user may have changed the slots
+        for _, n in ipairs(held) do
+            if n ~= SP.name then
+                print("Note: farm type is " .. SP.word .. ", but I hold " .. SPECIES[n].word
+                    .. " saplings. They go to the left chest.")
+            end
+        end
+        print(SP.farm .. ((#held == 0 and SP == SPECIES.oak) and " (I hold no sapling)." or "."))
         write("Correct? (y/n): ")
         local a = (read() or ""):lower()
         if a:sub(1, 1) == "y" then
             setup = { version = 1, home = { p0.x, p0.y, p0.z }, facing = facing, strips = strips, length = length }
+            if SP ~= SPECIES.oak then setup.species = SP.name end -- oak saves no field
             F.writeFile(K.SETUP_FILE, textutils.serialise(setup))
             initGeometry()
             state = F.freshState()
@@ -1618,6 +1680,10 @@ local function main()
         return
     end
     if args[1] == "setup" then
+        -- keep a non-oak species for this run's setup passes (memory only, never saved
+        -- before y): a spruce turtle holding no sapling stays spruce
+        local old = F.readTable(K.SETUP_FILE)
+        if old and F.knownSpecies(old.species) and old.species ~= "oak" then G.keepSpecies = old.species end
         for _, p in ipairs({ K.SETUP_FILE, K.STATE_FILE, K.STATE_TMP }) do
             if fs.exists(p) then fs.delete(p) end
         end
@@ -1627,6 +1693,7 @@ local function main()
         setup = nil
         if not runSetup() then return end
     else
+        G.setSpecies(setup.species)
         initGeometry()
         state = F.loadState()
         if not state then

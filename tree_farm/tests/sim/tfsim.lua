@@ -35,7 +35,12 @@
 --     into the turtle from the selected slot (wrapping). drop: selected slot
 --     into the chest in slot order (partial when nearly full); with no
 --     inventory in front the item is dropped into the world.
---   * refuel(n): oak log = 15 fuel (300 burn ticks / 20), capped at the limit.
+--   * refuel(n): oak log = 15 fuel (300 burn ticks / 20), capped at the limit;
+--     spruce log the same ([U] in game).
+-- Species: opt.species ("oak" default, or "spruce") is the farm's own
+-- species: digging any other block (the other species included) is a
+-- violation; tree() builds that species (a spruce: straight trunk, leaves from
+-- 2 above the base, radius 1 and 2 alternating, a leaf on top).
 -- Not simulated: animations beyond a fixed delay, entities other than
 -- "obstacles" (player-like: block moves, invisible to inspect), item
 -- entities (no pickup), tree growth (tests place trees).
@@ -55,11 +60,17 @@ local FVEC = { north = { 0, -1 }, east = { 1, 0 }, south = { 0, 1 }, west = { -1
 T.FACINGS, T.FVEC = FACINGS, FVEC
 
 T.LOG, T.LEAVES, T.SAPLING = "minecraft:oak_log", "minecraft:oak_leaves", "minecraft:oak_sapling"
+T.SPECIES = {
+    oak = { log = T.LOG, leaves = T.LEAVES, sapling = T.SAPLING },
+    spruce = { log = "minecraft:spruce_log", leaves = "minecraft:spruce_leaves", sapling = "minecraft:spruce_sapling" },
+}
+local LEAFNAMES = { [T.LEAVES] = true, ["minecraft:spruce_leaves"] = true }
 local REPLACEABLE = { ["minecraft:water"] = true, ["minecraft:snow"] = true, ["minecraft:short_grass"] = true }
 local LIQUID = { ["minecraft:water"] = true }
 local SOIL = { ["minecraft:dirt"] = true, ["minecraft:grass_block"] = true }
-local FUEL = { ["minecraft:oak_log"] = 15 }
-local PLACEABLE = { ["minecraft:oak_sapling"] = true, ["minecraft:dirt"] = true, ["minecraft:cobblestone"] = true }
+local FUEL = { ["minecraft:oak_log"] = 15, ["minecraft:spruce_log"] = 15 }
+local PLACEABLE = { ["minecraft:oak_sapling"] = true, ["minecraft:spruce_sapling"] = true, ["minecraft:dirt"] = true,
+    ["minecraft:cobblestone"] = true }
 local KEY_Q = 81 -- keys.q in CC:Tweaked 1.13+ (GLFW codes)
 T.KEY_Q = KEY_Q
 
@@ -98,6 +109,9 @@ function T.new(opt)
     s.leftUpgrade = "minecraft:diamond_pickaxe"
     s.gpsCalls = 0
     s.keepCmdLog = opt.keepCmdLog ~= false
+    s.species = opt.species or "oak"
+    s.sp = assert(T.SPECIES[s.species], "unknown species")
+    s.computerId = opt.computerId or 7
     s:resetScreen()
     return s
 end
@@ -198,18 +212,35 @@ function T:turtleFarm()
     return u, v, h, (t.f - self.farm.f0) % 4
 end
 
--- A tree: logs h = 0..height-1, leaves around the top two levels and above.
+-- A tree: logs h = 0..height-1, leaves around the top two levels and above
+-- (oak), or as a small spruce (see the top). opt.species: another species than
+-- the farm's own.
 function T:tree(u, v, height, opt)
     opt = opt or {}
-    for h = 0, height - 1 do self:setF(u, v, h, T.LOG) end
+    local sp = T.SPECIES[opt.species or self.species]
+    for h = 0, height - 1 do self:setF(u, v, h, sp.log) end
     if opt.leaves == false then return end
+    if sp ~= T.SPECIES.oak then
+        for h = math.min(opt.low or 2, height), height do
+            local r = (h == height) and 0 or ((height - h) % 2 == 1 and 1 or 2)
+            for du = -r, r do
+                for dv = -r, r do
+                    if not (du == 0 and dv == 0 and h < height) and not (r == 2 and math.abs(du) == 2 and math.abs(dv) == 2)
+                        and not self:getF(u + du, v + dv, h) then
+                        self:setF(u + du, v + dv, h, sp.leaves)
+                    end
+                end
+            end
+        end
+        return
+    end
     for h = math.max(0, height - 2), height do
         for du = -1, 1 do
             for dv = -1, 1 do
                 if not (du == 0 and dv == 0 and h < height) then
                     if not self:getF(u + du, v + dv, h) and self:inBounds(u + du, v + dv)
                         and not (h == 0 and self:isPath(u + du, v + dv) and opt.pathLeaves == false) then
-                        self:setF(u + du, v + dv, h, T.LEAVES)
+                        self:setF(u + du, v + dv, h, sp.leaves)
                     end
                 end
             end
@@ -217,14 +248,15 @@ function T:tree(u, v, height, opt)
     end
 end
 
-function T:logsInTreeSquares()
+function T:logsInTreeSquares(name)
+    name = name or self.sp.log
     local n, where = 0, nil
     local F = self.farm
     for u = 0, F.W do
         for v = 0, F.D do
             if self:isTree(u, v) then
                 for h = 0, 30 do
-                    if self:getF(u, v, h) == T.LOG then n = n + 1; where = where or ("(" .. u .. "," .. v .. "," .. h .. ")") end
+                    if self:getF(u, v, h) == name then n = n + 1; where = where or ("(" .. u .. "," .. v .. "," .. h .. ")") end
                 end
             end
         end
@@ -525,7 +557,7 @@ function T:makeEnv(args)
     function os_.epoch() return s.epochBase + math.floor(s.time * 1000) end
     function os_.clock() return s.time end
     function os_.time() return (s.time / 50) % 24 end
-    function os_.getComputerID() return 7 end
+    function os_.getComputerID() return s.computerId end
     function os_.getComputerLabel() return "treefarm" end
     env.os = os_
     function env.sleep(d)
@@ -561,6 +593,7 @@ function T:makeEnv(args)
             if ev[1] == "terminate" then error("Terminated", 0) end
         end
         s.waitingForInput = false
+        if s.onRead then s.onRead(s) end -- test hook: just before an answer is read
         local l = table.remove(s.inputs, 1)
         s:printText(l .. "\n")
         return l
@@ -722,8 +755,8 @@ function T:makeEnv(args)
     turtle.inspectDown = function() return command("inspectDown", 0.05, inspectAt, "down") end
 
     local function drops(b)
-        if b == T.LEAVES then
-            if s.leafDrops then return s.leafDrops(s) end
+        if LEAFNAMES[b] then
+            if s.leafDrops then return s.leafDrops(s, b) end
             return nil
         end
         return b, 1
@@ -734,7 +767,7 @@ function T:makeEnv(args)
         if not b or LIQUID[b] then return false, "Nothing to dig here" end
         if b == "minecraft:bedrock" then return false, "Cannot break unbreakable block" end
         if s.digRefuse and s.digRefuse(s, b, x, y, z) then return false, "Cannot break protected block" end
-        if b ~= T.LOG and b ~= T.LEAVES then s:violation("dug " .. b .. " at " .. key(x, y, z)) end
+        if b ~= s.sp.log and b ~= s.sp.leaves then s:violation("dug " .. b .. " at " .. key(x, y, z)) end
         s:set(x, y, z, nil)
         local name, n = drops(b)
         if name then
@@ -756,7 +789,7 @@ function T:makeEnv(args)
             local x, y, z = target("forward")
             local b = s:get(x, y, z)
             if b and not REPLACEABLE[b] then return false, "Cannot place block here" end
-            if it.name == T.SAPLING and not SOIL[s:get(x, y - 1, z) or ""] then return false, "Cannot place block here" end
+            if it.name:find("_sapling$") and not SOIL[s:get(x, y - 1, z) or ""] then return false, "Cannot place block here" end
             if b then s:violation("place replaced " .. b) end
             s:set(x, y, z, it.name)
             it.count = it.count - 1
@@ -1024,11 +1057,13 @@ function T:install(o)
 end
 
 -- Writes setup and state as a finished setup would (state fields optional).
+-- A spruce farm saves species = "spruce" (oak: no field).
 function T:presetup(st)
     local F = self.farm
     local ser = self.disk:makeEnv().textutils.serialise
-    self.disk:put("tree_farm_setup", ser({ version = 1, home = { F.hx, F.hy, F.hz }, facing = F.facing,
-        strips = F.N, length = F.L }))
+    local setup = { version = 1, home = { F.hx, F.hy, F.hz }, facing = F.facing, strips = F.N, length = F.L }
+    if self.species ~= "oak" then setup.species = self.species end
+    self.disk:put("tree_farm_setup", ser(setup))
     if st ~= false then
         st = st or {}
         local full = { phase = st.phase or "harvest", heading = st.heading or F.facing, trees = 0, treesLast = 0,
